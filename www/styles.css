@@ -184,3 +184,14 @@ button.ghost { background: transparent; }
   padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); font-size: 14px; }
 .filter-bar span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .filter-bar button { flex: none; padding: 5px 10px; }
+
+/* recherches récentes */
+.chips.recent { align-items: center; margin-bottom: 6px; }
+.chips.recent .lbl { flex: none; font-size: 14px; opacity: .8; }
+.rchip { flex: none; display: inline-flex; align-items: stretch; border: 1px solid var(--line); border-radius: 99px;
+  background: var(--panel); overflow: hidden; }
+.rchip button { border: 0; border-radius: 0; background: transparent; font-size: 13px; padding: 5px 4px 5px 11px; white-space: nowrap; }
+.rchip button[data-act="rm"] { padding: 5px 9px 5px 5px; color: var(--muted); font-size: 11px; }
+.rchip.on { border-color: var(--acc2); background: var(--acc2); }
+.rchip.on button { color: #fff; }
+.chips.recent .rclear { flex: none; border: 0; background: transparent; color: var(--muted); font-size: 12px; padding: 5px 6px; text-decoration: underline; }

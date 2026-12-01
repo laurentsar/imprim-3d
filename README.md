@@ -24,6 +24,11 @@ image reçoit un rendu 3D automatique (`www/thumb.js`, mémorisé dans la biblio
 ⭐ Favoris. Stockés dans `localStorage` (`imprim3d:favs`), donc inclus dans la
 sauvegarde Home Assistant.
 
+**Recherches** : les 15 dernières recherches sont gardées (`cfg.searches`) et
+proposées en puces 🕘 sous le champ (✕ pour en oublier une, « Tout effacer ») et
+en saisie automatique. La dernière recherche (site, tri, mots) est reprise au
+lancement (`cfg.browse`).
+
 **ZIP** : un .zip (import, lien, partage Android, fichier d'un modèle) est ouvert
 et ses .stl / .3mf sont extraits automatiquement dans Mes fichiers (sous-dossiers
 et ZIP imbriqués compris, `__MACOSX` ignoré ; un .3mf, qui est aussi un ZIP, est

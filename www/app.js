@@ -464,7 +464,13 @@ $('dFav').addEventListener('click', () => {
 
 // ---------------- parcourir les sources ----------------
 SOURCES.all = allSources(() => cfg.tvToken);
-const browse = { src: 'all', mode: null, query: '', next: null, loading: false };
+// Dernière recherche (site, tri, mots) reprise au lancement de l'appli.
+const last = cfg.browse || {};
+const lastSrc = SOURCES[last.src] ? last.src : 'all';
+const browse = { src: lastSrc, mode: SOURCES[lastSrc].modes.some(m => m[0] === last.mode) ? last.mode : null, query: last.query || '', next: null, loading: false };
+const saveBrowse = () => { cfg.browse = { src: browse.src, mode: browse.mode, query: browse.query }; saveCfg(); };
+$('searchInput').value = browse.query;
+$('srcSeg').querySelectorAll('button').forEach(x => x.classList.toggle('on', x.dataset.src === browse.src));
 $('srcSeg').addEventListener('click', e => {
   const b = e.target.closest('button');
   if (!b) return;
@@ -485,9 +491,44 @@ $('searchForm').addEventListener('submit', e => {
   e.preventDefault();
   const v = $('searchInput').value.trim();
   if (/^https?:\/\//i.test(v) || /\.(com|org)\//i.test(v)) { handleLink(v); return; }
-  browse.query = v;
-  loadList(true);
+  search(v);
 });
+function search(v) {
+  browse.query = v;
+  $('searchInput').value = v;
+  $('searchInput').blur();
+  rememberSearch(v);
+  loadList(true);
+}
+
+// ---- recherches récentes ----
+// Les 15 dernières, la plus récente d'abord, sans doublon (casse ignorée).
+// Gardées dans les réglages, donc aussi dans la sauvegarde Home Assistant.
+const MAX_SEARCHES = 15;
+if (!Array.isArray(cfg.searches)) cfg.searches = [];
+function rememberSearch(v) {
+  if (!v) return;
+  cfg.searches = [v, ...cfg.searches.filter(x => x.toLowerCase() !== v.toLowerCase())].slice(0, MAX_SEARCHES);
+  saveCfg();
+  renderSearches();
+}
+function renderSearches() {
+  const list = cfg.searches;
+  $('recentChips').hidden = !list.length;
+  $('recentChips').innerHTML = list.length ? '<span class="lbl">🕘</span>' + list.map((q, i) => `
+    <span class="rchip${q === browse.query ? ' on' : ''}" data-i="${i}"><button type="button" data-act="go">${esc(q)}</button><button type="button" data-act="rm" aria-label="Oublier" title="Oublier">✕</button></span>`).join('')
+    + '<button type="button" class="rclear" data-act="clear">Tout effacer</button>' : '';
+  $('searchHist').innerHTML = list.map(q => `<option value="${esc(q)}">`).join('');
+}
+$('recentChips').addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  const i = +(b.closest('[data-i]')?.dataset.i ?? -1);
+  if (b.dataset.act === 'go') search(cfg.searches[i]);
+  else if (b.dataset.act === 'rm') { cfg.searches.splice(i, 1); saveCfg(); renderSearches(); }
+  else if (b.dataset.act === 'clear' && confirm('Effacer les recherches récentes ?')) { cfg.searches = []; saveCfg(); renderSearches(); }
+});
+renderSearches();
 $('pasteBtn').addEventListener('click', () => askLink());
 $('linkBtn').addEventListener('click', () => askLink({ toLibrary: true }));
 $('moreBtn').addEventListener('click', () => loadList(false));
@@ -522,7 +563,9 @@ function renderModes() {
 }
 
 async function loadList(reset) {
-  if (browse.loading) return;
+  if (reset) { saveBrowse(); renderSearches(); }   // même si une liste charge encore
+  if (browse.loading) { if (reset) browse.pending = true; return; }   // relancée à la fin du chargement en cours
+  browse.pending = false;
   renderModes();
   const S = SOURCES[browse.src];
   if (reset) { browse.next = null; $('grid').innerHTML = ''; }
@@ -536,6 +579,7 @@ async function loadList(reset) {
   $('grid').after(ph);
   try {
     const r = await S.list({ mode: browse.mode, query: browse.query, page: browse.next, token: cfg.tvToken });
+    if (browse.pending) return;                     // recherche changée entre-temps : résultat périmé
     browse.next = r.next;
     const seen = new Set([...$('grid').children].map(c => c.dataset.src + c.dataset.id));
     r.items = r.items.filter(it => !seen.has(it.src + it.id));
@@ -550,6 +594,7 @@ async function loadList(reset) {
   } finally {
     ph.remove();
     browse.loading = false;
+    if (browse.pending) loadList(true);
   }
 }
 $('grid').addEventListener('click', onCardClick);

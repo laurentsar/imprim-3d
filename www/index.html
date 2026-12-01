@@ -39,10 +39,12 @@
       <button data-src="thangs">Thangs</button>
     </div>
     <form class="search-box" id="searchForm">
-      <input id="searchInput" type="search" inputmode="search" placeholder="Chercher (clip, boîte, support…) ou coller un lien" />
+      <input id="searchInput" type="search" inputmode="search" list="searchHist" autocomplete="off" placeholder="Chercher (clip, boîte, support…) ou coller un lien" />
+      <datalist id="searchHist"></datalist>
       <button class="primary" type="submit">🔎</button>
       <button type="button" id="pasteBtn" title="Coller un lien">🔗</button>
     </form>
+    <div class="chips recent" id="recentChips" hidden></div>
     <div class="chips" id="modeChips"></div>
     <div id="srcNote" class="note" hidden></div>
     <div id="grid" class="grid"></div>
@@ -273,7 +275,7 @@
   <script src="vendor/jszip.min.js"></script>
   <script>
     window.UPDATE_REPO = 'laurentsar/imprim-3d';
-    window.APP_VERSION = '1.10';
+    window.APP_VERSION = '1.11';
   </script>
   <script type="module" src="app.js"></script>
   <script src="update-check.js"></script>
