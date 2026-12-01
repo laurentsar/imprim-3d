@@ -41,6 +41,17 @@ export async function extractZip(buf, depth = 0) {
   return out;
 }
 
+// Texte de présentation d'une archive (README, description, lisez-moi…) ou ''.
+export async function zipReadme(buf) {
+  try {
+    const zip = await window.JSZip.loadAsync(buf);
+    const hit = Object.keys(zip.files)
+      .filter(n => !zip.files[n].dir && !/(^|\/)(__MACOSX\/|\._)/.test(n) && /(^|\/)(readme|description|lisez[-_ ]?moi|info)[^/]*\.(txt|md|html?)$/i.test(n))
+      .sort((a, b) => a.split('/').length - b.split('/').length || a.length - b.length)[0];
+    return hit ? { text: await zip.files[hit].async('string'), html: /\.html?$/i.test(hit) } : null;
+  } catch (e) { return null; }
+}
+
 // ---------- STL ----------
 export function parseSTL(buf) {
   const dv = new DataView(buf);

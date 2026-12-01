@@ -205,3 +205,20 @@ button.ghost { background: transparent; }
 .zp-foot { padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--panel); }
 .zp-foot button { width: 100%; max-width: 900px; display: block; margin: 0 auto; padding: 12px; font-size: 16px; }
 .zp-foot button:disabled { opacity: .5; }
+
+/* favoris : extrait de description, sélection multiple */
+.mcard .d { margin: 0 9px 6px; padding: 0; font-size: 11.5px; line-height: 1.35; max-height: calc(2 * 1.35em); color: var(--muted);
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: normal; }
+#detail .sheet-head { grid-template-columns: 44px 1fr 44px 44px; }
+.mcard .selmark { display: none; }
+#favGrid.selecting .mcard .fav, #favGrid.selecting .mcard .zipb { display: none; }
+#favGrid.selecting .mcard .selmark { display: flex; position: absolute; top: 6px; right: 6px; z-index: 1; width: 30px; height: 30px;
+  border-radius: 50%; align-items: center; justify-content: center; font-weight: 700; font-size: 17px;
+  background: rgba(0, 0, 0, .5); border: 2px solid #fff; color: #fff; }
+#favGrid.selecting .mcard.sel { border-color: var(--acc2); box-shadow: 0 0 0 2px var(--acc2); }
+#favGrid.selecting .mcard.sel .selmark { background: var(--acc2); border-color: var(--acc2); }
+.selbar { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; padding: 6px 8px; position: sticky; top: 52px; z-index: 6;
+  background: var(--panel); border: 1px solid var(--acc2); border-radius: 12px; }
+.selbar span { flex: 1; font-size: 14px; min-width: 0; }
+.selbar button { flex: none; padding: 7px 10px; }
+.selbar button:disabled { opacity: .45; }

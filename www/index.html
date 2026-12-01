@@ -71,8 +71,15 @@
     <p id="libEmpty" class="empty">Aucun fichier.<br>Garde un modèle depuis <b>🔎 Modèles</b> (💾), importe un fichier ou un lien (🔗), ou partage un lien / un .stl depuis une autre appli vers <b>Imprim 3D</b>.</p>
     </div>
     <div id="libFavs" hidden>
-      <div class="toolbar wrap">
+      <div class="selbar" id="favSelBar" hidden>
+        <span id="favSelN"></span>
+        <button type="button" id="favSelAll">Tout</button>
+        <button type="button" id="favSelDel" class="danger">🗑️ Supprimer</button>
+        <button type="button" id="favSelCancel" title="Annuler">✕</button>
+      </div>
+      <div class="toolbar wrap" id="favTools">
         <button type="button" id="zipBtn" class="primary file-btn">📦 Importer un ZIP</button>
+        <button type="button" id="favSelBtn" class="file-btn">☑️ Sélectionner</button>
         <input id="zipInput" type="file" accept=".zip,application/zip,application/x-zip-compressed,application/octet-stream" multiple hidden />
       </div>
       <p class="small muted">Les fichiers .stl / .3mf du ZIP sont extraits automatiquement dans 📂 Fichiers. Touche <b>📦</b> sur un favori pour lui rattacher le ZIP téléchargé depuis le site.</p>
@@ -289,7 +296,7 @@
   <script src="vendor/jszip.min.js"></script>
   <script>
     window.UPDATE_REPO = 'laurentsar/imprim-3d';
-    window.APP_VERSION = '1.12';
+    window.APP_VERSION = '1.13';
   </script>
   <script type="module" src="app.js"></script>
   <script src="update-check.js"></script>

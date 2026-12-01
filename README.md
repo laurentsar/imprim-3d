@@ -22,7 +22,12 @@ image reçoit un rendu 3D automatique (`www/thumb.js`, mémorisé dans la biblio
 
 **Favoris** : ☆ sur une vignette ou dans la fiche d'un modèle → 📂 Mes fichiers →
 ⭐ Favoris. Stockés dans `localStorage` (`imprim3d:favs`), donc inclus dans la
-sauvegarde Home Assistant.
+sauvegarde Home Assistant. Chaque favori garde la description (texte), les
+photos et le lien du modèle : la fiche s'ouvre même si le site ne répond plus
+(ajout depuis une vignette → fiche récupérée en arrière-plan ; mise à jour à
+chaque ouverture). Un ZIP importé prend son README comme description.
+**☑️ Sélectionner** : suppression de plusieurs favoris d'un coup, avec en option
+les fichiers extraits de leurs ZIP.
 
 **Recherches** : les 15 dernières recherches sont gardées (`cfg.searches`) et
 proposées en puces 🕘 sous le champ (✕ pour en oublier une, « Tout effacer ») et
