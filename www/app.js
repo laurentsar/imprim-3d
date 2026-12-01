@@ -50,15 +50,24 @@ function openSheet(id, replace = false) {
   if (!sheets.includes(id)) sheets.push(id);
   if (replace) history.replaceState({ sheet: id }, ''); else history.pushState({ sheet: id }, '');
 }
+// Fermer par ← ou ✕ : history.back() retire l'entrée d'historique de la feuille ;
+// le popstate qui en résulte ne doit pas fermer aussi la feuille du dessous.
+let ownBack = 0;
 function closeSheet(id, fromPop = false) {
   $(id).hidden = true;
   const i = sheets.indexOf(id);
   if (i >= 0) sheets.splice(i, 1);
   if (id === 'atelier') atelierClose();
   if (id === 'lightbox') lb3dStop();
-  if (!fromPop) history.back();
+  if (id === 'zipPick') zipPickDone(null);
+  if (!fromPop) { ownBack++; history.back(); }
 }
-window.addEventListener('popstate', () => { const id = sheets[sheets.length - 1]; if (id) closeSheet(id, true); });
+// Attend la fin du retour en arrière (avant d'ouvrir une autre feuille).
+const historySettled = () => new Promise(r => { if (!ownBack) r(); else { const t = setTimeout(r, 400); window.addEventListener('popstate', () => { clearTimeout(t); setTimeout(r, 0); }, { once: true }); } });
+window.addEventListener('popstate', () => {
+  if (ownBack) { ownBack--; return; }
+  const id = sheets[sheets.length - 1]; if (id) closeSheet(id, true);
+});
 document.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); closeSheet(b.closest('.sheet, .lightbox').id); }));
 
 // ---------------- bibliothèque locale (IndexedDB) ----------------
@@ -107,14 +116,82 @@ async function unpack(name, data) {
 }
 // unpack + keepFile. Les fichiers d'une même archive gardent leur chemin dans
 // l'identifiant (deux « part.stl » dans des dossiers différents restent distincts).
+// Archive à plusieurs fichiers : l'utilisateur choisit lesquels importer.
 async function keepAll(name, data, meta = {}) {
-  const files = await unpack(name, data);
-  const zipped = files.length > 1 || files[0].path;
+  const all = await unpack(name, data);
+  const zipped = all.length > 1 || all[0].path;
+  const files = all.length > 1 ? await pickZipFiles(name, all) : all;
   for (const f of files) {
     f.id = await keepFile(f.name, f.data, zipped ? { ...meta, fileId: (meta.fileId || name) + '/' + f.path, zip: name } : meta);
   }
   return files;
 }
+// ---- choix des fichiers d'une archive ----
+// Feuille listant les fichiers du ZIP (cases à cocher, vignette 3D, taille).
+// Résout avec la sélection ; annuler (← ou retour Android) lève une erreur « cancel ».
+let zipPickResolve = null, zipPickFiles = [], zipPickGen = 0;
+function zipPickDone(sel) {
+  const r = zipPickResolve;
+  zipPickResolve = null;
+  zipPickGen++;
+  if (r) r(sel);
+}
+async function pickZipFiles(name, files) {
+  if (zipPickResolve) zipPickDone(null);
+  zipPickFiles = files;
+  $('zpTitle').textContent = name;
+  $('zpList').innerHTML = files.map((f, i) => {
+    const dir = f.path.includes('/') ? f.path.slice(0, f.path.lastIndexOf('/')) : '';
+    return `<label class="item zp-item">
+      <input type="checkbox" checked data-i="${i}">
+      <div class="ph" data-i="${i}">⏳</div>
+      <div class="body"><div class="name">${esc(f.name)}</div><div class="meta">${dir ? '📁 ' + esc(dir) + ' · ' : ''}${fmtSize(f.data.byteLength)}</div></div>
+    </label>`;
+  }).join('');
+  zpCount();
+  $('toast').hidden = true;
+  openSheet('zipPick');
+  zpThumbs(zipPickGen);
+  const sel = await new Promise(r => { zipPickResolve = r; });
+  await historySettled();
+  if (!sel || !sel.length) { const e = new Error('Import annulé'); e.cancel = true; throw e; }
+  return sel;
+}
+function zpChecked() { return [...$('zpList').querySelectorAll('input:checked')].map(c => zipPickFiles[+c.dataset.i]); }
+function zpCount() {
+  const n = zpChecked().length, tot = zipPickFiles.length;
+  $('zpGo').textContent = n ? `📥 Importer ${n} fichier${n > 1 ? 's' : ''}` : 'Choisis au moins un fichier';
+  $('zpGo').disabled = !n;
+  $('zpAll').textContent = n === tot ? 'Aucun' : 'Tout';
+  $('zpInfo').textContent = `${tot} fichiers 3D dans l'archive · ${n} sélectionné${n > 1 ? 's' : ''}`;
+}
+// Vignettes 3D, une à la fois (s'arrête si la feuille est fermée).
+async function zpThumbs(gen) {
+  let renderThumb;
+  try { ({ renderThumb } = await import('./thumb.js')); } catch (e) { renderThumb = null; }
+  for (let i = 0; i < zipPickFiles.length; i++) {
+    if (gen !== zipPickGen) return;
+    const ph = $('zpList').querySelector(`.ph[data-i="${i}"]`);
+    let url = '';
+    try { if (renderThumb && zipPickFiles[i].data.byteLength < 40e6) url = await renderThumb(zipPickFiles[i].name, zipPickFiles[i].data, 160); } catch (e) { /* illisible */ }
+    if (gen !== zipPickGen || !ph) return;
+    ph.outerHTML = url ? `<img src="${url}" alt="">` : '<div class="ph">🧊</div>';
+    await new Promise(r => setTimeout(r, 30));
+  }
+}
+$('zpList').addEventListener('change', zpCount);
+$('zpAll').addEventListener('click', () => {
+  const on = zpChecked().length !== zipPickFiles.length;
+  $('zpList').querySelectorAll('input').forEach(c => { c.checked = on; });
+  zpCount();
+});
+$('zpGo').addEventListener('click', () => {
+  const sel = zpChecked();
+  if (!sel.length) return;
+  zipPickDone(sel);
+  closeSheet('zipPick');
+});
+const errMsg = (err, what = '') => err.cancel ? 'Import annulé' : '⚠️ ' + (what ? what + ' : ' : '') + err.message;
 const extractedMsg = (files, name) => `📦 ${files.length} fichier${files.length > 1 ? 's' : ''} extrait${files.length > 1 ? 's' : ''} de ${name}`;
 
 // libFilter : n'afficher que les fichiers extraits d'un favori ({ key, name }).
@@ -192,7 +269,7 @@ $('fileInput').addEventListener('change', async e => {
       if (files.length > 1 || files[0].path) toast(extractedMsg(files, f.name), 4000);
       if (one && files.length === 1) openAtelier(files[0].name, files[0].data, '', { replace: fromDetail });
       else if (one && fromDetail) closeSheet('detail');
-    } catch (err) { toast('⚠️ ' + f.name + ' : ' + err.message, 5000); }
+    } catch (err) { toast(errMsg(err, f.name), 5000); }
   }
   e.target.value = '';
   renderLibrary();
@@ -382,7 +459,7 @@ $('zipInput').addEventListener('change', async e => {
   const target = zipTarget;
   zipTarget = null;
   for (const f of [...e.target.files]) {
-    try { await importZipToFav(f.name, await f.arrayBuffer(), target); } catch (err) { toast('⚠️ ' + f.name + ' : ' + err.message, 5000); }
+    try { await importZipToFav(f.name, await f.arrayBuffer(), target); } catch (err) { toast(errMsg(err, f.name), 5000); }
   }
   e.target.value = '';
 });
@@ -393,6 +470,7 @@ async function importZipToFav(name, data, target) {
     if (!isZip(data)) throw new Error('ce n\'est pas une archive ZIP');
     files = files.map(f => ({ ...f, path: f.name }));   // ZIP qui est en fait un .3mf
   }
+  if (files.length > 1) files = await pickZipFiles(name, files);
   let fav = target && favs.find(x => favKey(x.src, x.id) === favKey(target.src, target.id));
   if (!fav) {
     fav = { src: 'zip', id: name + ':' + data.byteLength, name: name.replace(/\.zip$/i, ''), img: '', author: '', date: Date.now() };
@@ -666,7 +744,7 @@ $('dFiles').addEventListener('click', async e => {
     else if (b.dataset.act === 'keep') toast('💾 Gardé dans Mes fichiers');
     else openAtelier(files[0].name, files[0].data, curDetail.name);
   } catch (err) {
-    toast('⚠️ ' + err.message, 5000);
+    toast(errMsg(err), 5000);
   } finally {
     b.disabled = false;
     b.textContent = old;
@@ -696,7 +774,8 @@ async function handleLink(text, { toLibrary = false } = {}) {
       for (const f of d.files) {
         toast(`⏳ ${++n}/${d.files.length} · ${f.name}`, 60000);
         const data = await f.get();
-        await keepAll(f.name, data, { src: d.src, fileId: f.id, model: d.name, preview: f.preview || d.images[0] || '', url: d.url });
+        try { await keepAll(f.name, data, { src: d.src, fileId: f.id, model: d.name, preview: f.preview || d.images[0] || '', url: d.url }); }
+        catch (err) { if (!err.cancel) throw err; n--; }
       }
       toast(`💾 ${n} fichier${n > 1 ? 's' : ''} ajouté${n > 1 ? 's' : ''} : ${d.name}`);
       return;
@@ -706,7 +785,7 @@ async function handleLink(text, { toLibrary = false } = {}) {
     if (files.length > 1) toast(extractedMsg(files, name) + ' → 📂 Mes fichiers', 4000);
     else if (toLibrary) toast('💾 Ajouté à Mes fichiers : ' + files[0].name);
     else openAtelier(files[0].name, files[0].data);
-  } catch (e) { toast('⚠️ ' + e.message, 5000); }
+  } catch (e) { toast(errMsg(e), 5000); }
 }
 
 async function askLink(opts) {
@@ -730,7 +809,7 @@ async function onShare(ev) {
     }
     const t = (ev.texts || []).join(' ') || ev.title || '';
     if (t) handleLink(t);
-  } catch (e) { toast('⚠️ Partage : ' + e.message, 5000); }
+  } catch (e) { toast(errMsg(e, 'Partage'), 5000); }
 }
 const ST = Cap && Cap.Plugins && Cap.Plugins.CapacitorShareTarget;
 if (ST) ST.addListener('shareReceived', onShare);

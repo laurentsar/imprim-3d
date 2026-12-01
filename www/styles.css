@@ -195,3 +195,13 @@ button.ghost { background: transparent; }
 .rchip.on { border-color: var(--acc2); background: var(--acc2); }
 .rchip.on button { color: #fff; }
 .chips.recent .rclear { flex: none; border: 0; background: transparent; color: var(--muted); font-size: 12px; padding: 5px 6px; text-decoration: underline; }
+
+/* choix des fichiers d'un ZIP */
+.zp-item { cursor: pointer; }
+.zp-item input[type="checkbox"] { flex: none; width: 22px; height: 22px; margin: 0 2px 0 0; accent-color: var(--acc); }
+.zp-item:has(input:not(:checked)) { opacity: .5; }
+#zpAll { width: auto; padding: 0 8px; font-size: 13px; }
+#zipPick .sheet-head { grid-template-columns: 44px 1fr auto; }
+.zp-foot { padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--panel); }
+.zp-foot button { width: 100%; max-width: 900px; display: block; margin: 0 auto; padding: 12px; font-size: 16px; }
+.zp-foot button:disabled { opacity: .5; }
