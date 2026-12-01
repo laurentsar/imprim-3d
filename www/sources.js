@@ -303,9 +303,10 @@ export async function downloadModel(url) {
   const cm = cd.match(/filename\*=(?:UTF-8'')?([^;]+)/i) || cd.match(/filename="?([^";]+)"?/i);
   if (cm) { try { name = decodeURIComponent(cm[1].trim()); } catch (e) { name = cm[1].trim(); } }
   if (!name) name = fileNameFromUrl(r.url || url);
-  if (!/\.(stl|3mf)$/i.test(name)) {
-    if (!isZip && !isStl) throw new Error('Le lien ne donne pas un fichier .stl / .3mf');
-    name = (name.replace(/\.[a-z0-9]{1,5}$/i, '') || 'modele') + (isZip ? '.3mf' : '.stl');
+  if (!/\.(stl|3mf|zip)$/i.test(name)) {
+    if (!isZip && !isStl) throw new Error('Le lien ne donne pas un fichier .stl / .3mf / .zip');
+    // ZIP : .zip — l'appli regarde dedans (vrai .3mf, ou archive de .stl à extraire).
+    name = (name.replace(/\.[a-z0-9]{1,5}$/i, '') || 'modele') + (isZip ? '.zip' : '.stl');
   }
   return { name, data };
 }

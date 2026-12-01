@@ -58,18 +58,24 @@
     </div>
     <div id="libFiles">
     <div class="toolbar wrap">
-      <label class="primary file-btn">📂 Importer .stl / .3mf
-        <input id="fileInput" type="file" accept=".stl,.3mf,model/stl,application/sla,application/vnd.ms-package.3dmanufacturing-3dmodel+xml,application/octet-stream" multiple hidden />
+      <label class="primary file-btn">📂 Importer .stl / .3mf / .zip
+        <input id="fileInput" type="file" accept=".stl,.3mf,.zip,model/stl,application/sla,application/vnd.ms-package.3dmanufacturing-3dmodel+xml,application/zip,application/x-zip-compressed,application/octet-stream" multiple hidden />
       </label>
       <button type="button" id="linkBtn" class="file-btn">🔗 Importer un lien</button>
       <button type="button" id="lithoBtn" class="file-btn">🖼️ Lithophane</button>
     </div>
+    <div id="libFilter" class="filter-bar" hidden><span id="libFilterName"></span><button type="button" id="libFilterOff" class="ghost">✕ Tout afficher</button></div>
     <div id="libList" class="list"></div>
     <p id="libEmpty" class="empty">Aucun fichier.<br>Garde un modèle depuis <b>🔎 Modèles</b> (💾), importe un fichier ou un lien (🔗), ou partage un lien / un .stl depuis une autre appli vers <b>Imprim 3D</b>.</p>
     </div>
     <div id="libFavs" hidden>
+      <div class="toolbar wrap">
+        <button type="button" id="zipBtn" class="primary file-btn">📦 Importer un ZIP</button>
+        <input id="zipInput" type="file" accept=".zip,application/zip,application/x-zip-compressed,application/octet-stream" multiple hidden />
+      </div>
+      <p class="small muted">Les fichiers .stl / .3mf du ZIP sont extraits automatiquement dans 📂 Fichiers. Touche <b>📦</b> sur un favori pour lui rattacher le ZIP téléchargé depuis le site.</p>
       <div id="favGrid" class="grid"></div>
-      <p id="favEmpty" class="empty">Aucun favori.<br>Touche <b>☆</b> sur un modèle dans <b>🔎 Modèles</b> (vignette ou fiche) pour le retrouver ici.</p>
+      <p id="favEmpty" class="empty">Aucun favori.<br>Touche <b>☆</b> sur un modèle dans <b>🔎 Modèles</b> (vignette ou fiche) pour le retrouver ici, ou importe un ZIP (📦).</p>
     </div>
   </section>
 
@@ -267,7 +273,7 @@
   <script src="vendor/jszip.min.js"></script>
   <script>
     window.UPDATE_REPO = 'laurentsar/imprim-3d';
-    window.APP_VERSION = '1.9';
+    window.APP_VERSION = '1.10';
   </script>
   <script type="module" src="app.js"></script>
   <script src="update-check.js"></script>

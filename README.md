@@ -24,6 +24,14 @@ image reçoit un rendu 3D automatique (`www/thumb.js`, mémorisé dans la biblio
 ⭐ Favoris. Stockés dans `localStorage` (`imprim3d:favs`), donc inclus dans la
 sauvegarde Home Assistant.
 
+**ZIP** : un .zip (import, lien, partage Android, fichier d'un modèle) est ouvert
+et ses .stl / .3mf sont extraits automatiquement dans Mes fichiers (sous-dossiers
+et ZIP imbriqués compris, `__MACOSX` ignoré ; un .3mf, qui est aussi un ZIP, est
+reconnu et gardé tel quel). Dans ⭐ Favoris : **📦 Importer un ZIP** en fait un
+favori (vignette = rendu 3D du premier fichier) ; **📦** sur un favori lui
+rattache le ZIP téléchargé depuis le site. « 📂 N fichiers » ouvre la liste des
+fichiers extraits de ce favori.
+
 Fichiers acceptés : STL (binaire/ASCII) et 3MF (objets, composants, fichiers
 d'objets séparés Bambu/Prusa, transformations). Un 3MF à plusieurs objets
 propose « Tous » ou un objet seul.

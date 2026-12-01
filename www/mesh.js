@@ -14,6 +14,33 @@ export function detectFormat(name, buf) {
   return 'stl';
 }
 
+// ---------- archives ZIP ----------
+// « PK\3\4 » : archive ZIP (un .3mf en est une aussi).
+export function isZip(buf) {
+  const b = new Uint8Array(buf, 0, Math.min(4, buf.byteLength));
+  return b[0] === 0x50 && b[1] === 0x4b && b[2] === 3 && b[3] === 4;
+}
+
+// Extrait les .stl / .3mf d'une archive ZIP (dossiers et ZIP imbriqués compris,
+// fichiers cachés macOS ignorés). Renvoie null si l'archive est en fait un .3mf.
+// → [{ name, path, data }]
+export async function extractZip(buf, depth = 0) {
+  const zip = await window.JSZip.loadAsync(buf);
+  const names = Object.keys(zip.files).filter(n => !zip.files[n].dir && !/(^|\/)(__MACOSX\/|\._)/.test(n));
+  if (names.some(n => /^3D\/[^/]+\.model$/i.test(n))) return null;
+  const out = [];
+  for (const path of names.sort((a, b) => a.localeCompare(b, 'fr', { numeric: true }))) {
+    const name = path.split('/').pop();
+    if (/\.(stl|3mf)$/i.test(name)) out.push({ name, path, data: await zip.files[path].async('arraybuffer') });
+    else if (/\.zip$/i.test(name) && depth < 3) {
+      const sub = await extractZip(await zip.files[path].async('arraybuffer'), depth + 1);
+      if (sub) out.push(...sub.map(f => ({ ...f, path: path + '/' + f.path })));
+      else out.push({ name: name.replace(/\.zip$/i, '.3mf'), path, data: await zip.files[path].async('arraybuffer') });
+    }
+  }
+  return out;
+}
+
 // ---------- STL ----------
 export function parseSTL(buf) {
   const dv = new DataView(buf);

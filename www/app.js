@@ -1,7 +1,7 @@
 // Imprim 3D — modèles (Printables / Thingiverse / MakerWorld / liens) → aperçu 3D
 // → tranchage CuraEngine (WASM) profil Ender 3 → envoi OctoPrint.
 import { SOURCES, allSources, parseLink, downloadModel } from './sources.js';
-import { loadModel, prepare, bounds, bestFlatRotation, toBinarySTL, concat } from './mesh.js';
+import { loadModel, prepare, bounds, bestFlatRotation, toBinarySTL, concat, isZip, extractZip } from './mesh.js';
 import { curaSettings, filamentGrams, MATERIALS, QUALITIES, DEFAULT_OPTS } from './slicer-settings.js';
 import { OctoPrint } from './octoprint.js';
 
@@ -37,7 +37,7 @@ function showTab(t) {
   curTab = t;
   document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.tab === t));
   document.querySelectorAll('.tab-panel').forEach(p => p.classList.toggle('active', p.id === 'tab-' + t));
-  if (t === 'library') { renderLibrary(); showLibView(); renderFavs(); }
+  if (t === 'library') { libFilter = null; renderLibrary(); showLibView(); renderFavs(); }
   if (t === 'printer') refreshPrinter(true);
 }
 
@@ -95,11 +95,38 @@ async function keepFile(name, data, meta = {}) {
   return id;
 }
 
+// Fichier reçu (import, lien, partage, téléchargement) : une archive ZIP est
+// ouverte et ses .stl / .3mf sont extraits ; un vrai .3mf est gardé tel quel.
+// → [{ name, data, path? }]
+async function unpack(name, data) {
+  if (/\.3mf$/i.test(name) || !isZip(data)) return [{ name, data }];
+  const list = await extractZip(data);
+  if (!list) return [{ name: name.replace(/\.zip$/i, '') + (/\.zip$/i.test(name) || !/\.[a-z0-9]{1,5}$/i.test(name) ? '.3mf' : ''), data }];
+  if (!list.length) throw new Error(`Aucun fichier .stl / .3mf dans ${name}`);
+  return list;
+}
+// unpack + keepFile. Les fichiers d'une même archive gardent leur chemin dans
+// l'identifiant (deux « part.stl » dans des dossiers différents restent distincts).
+async function keepAll(name, data, meta = {}) {
+  const files = await unpack(name, data);
+  const zipped = files.length > 1 || files[0].path;
+  for (const f of files) {
+    f.id = await keepFile(f.name, f.data, zipped ? { ...meta, fileId: (meta.fileId || name) + '/' + f.path, zip: name } : meta);
+  }
+  return files;
+}
+const extractedMsg = (files, name) => `📦 ${files.length} fichier${files.length > 1 ? 's' : ''} extrait${files.length > 1 ? 's' : ''} de ${name}`;
+
+// libFilter : n'afficher que les fichiers extraits d'un favori ({ key, name }).
+let libFilter = null;
 async function renderLibrary() {
   let all = [];
   try { all = (await DB.all()).sort((a, b) => b.date - a.date); } catch (e) { toast('Stockage local indisponible'); }
-  $('libEmpty').hidden = all.length > 0;
   $('nFiles').textContent = all.length ? `(${all.length})` : '';
+  if (libFilter) all = all.filter(m => m.fav === libFilter.key);
+  $('libFilter').hidden = !libFilter;
+  if (libFilter) $('libFilterName').textContent = `📦 ${libFilter.name} · ${all.length} fichier${all.length > 1 ? 's' : ''}`;
+  $('libEmpty').hidden = all.length > 0;
   $('libList').innerHTML = all.map(m => `
     <div class="item" data-id="${esc(m.id)}">
       ${m.preview ? `<img src="${esc(m.preview)}" alt="" loading="lazy" data-zoom title="Agrandir">` : `<div class="ph" data-zoom title="Vue 3D">${m.noThumb ? '🧊' : '⏳'}</div>`}
@@ -132,6 +159,7 @@ async function makeMissingThumbs(list) {
   } catch (e) { /* rendu 3D indisponible (WebGL) */ }
   thumbBusy = false;
 }
+$('libFilterOff').addEventListener('click', () => { libFilter = null; renderLibrary(); });
 $('libList').addEventListener('click', async e => {
   const z = e.target.closest('[data-zoom]');
   if (z) {
@@ -146,6 +174,7 @@ $('libList').addEventListener('click', async e => {
     if (!confirm('Supprimer ce fichier de l\'appli ?')) return;
     await DB.del(id);
     renderLibrary();
+    refreshFavCounts();
   } else {
     const m = await DB.get(id);
     if (m) openAtelier(m.name, m.data, m.model || '', { litho: m.src === 'litho' });
@@ -155,13 +184,19 @@ $('fileInput').addEventListener('change', async e => {
   const fromDetail = !$('detail').hidden;
   const one = e.target.files.length === 1;
   if (fromDetail) { showTab('library'); if (!one) closeSheet('detail'); }
+  const d = fromDetail && curDetail;
+  const meta = d ? { src: d.src, model: d.name, preview: d.images[0] || '', url: d.url, ...(isFav(d.src, d.id) ? { fav: favKey(d.src, d.id) } : {}) } : { src: 'local' };
   for (const f of e.target.files) {
-    const data = await f.arrayBuffer();
-    await keepFile(f.name, data, { src: 'local' });
-    if (one) openAtelier(f.name, data, '', { replace: fromDetail });
+    try {
+      const files = await keepAll(f.name, await f.arrayBuffer(), meta);
+      if (files.length > 1 || files[0].path) toast(extractedMsg(files, f.name), 4000);
+      if (one && files.length === 1) openAtelier(files[0].name, files[0].data, '', { replace: fromDetail });
+      else if (one && fromDetail) closeSheet('detail');
+    } catch (err) { toast('⚠️ ' + f.name + ' : ' + err.message, 5000); }
   }
   e.target.value = '';
   renderLibrary();
+  if (meta.fav) { const fav = favs.find(x => favKey(x.src, x.id) === meta.fav); if (fav) { fav.files = (await DB.all()).filter(m => m.fav === meta.fav).length; saveFavs(); renderFavs(); } }
 });
 
 // ---------------- visionneuse plein écran ----------------
@@ -303,13 +338,18 @@ function toggleFav(it) {
   renderFavs();
 }
 const favMark = it => { const on = isFav(it.src, it.id); return `<span class="fav${on ? ' on' : ''}" role="button" aria-label="Favori" data-fav="${esc(favKey(it.src, it.id))}">${on ? '⭐' : '☆'}</span>`; };
-function cardHTML(it, showSite) {
+// inFavs : carte de l'onglet Favoris → bouton 📦 (ajouter un ZIP) et lien vers les fichiers extraits.
+function cardHTML(it, showSite, inFavs = false) {
+  const k = esc(favKey(it.src, it.id));
+  const site = it.src === 'zip' ? '📦 ZIP' : (DIRECT.has(it.src) ? '⬇️ ' : '') + (SOURCES[it.src]?.label || it.src);
   return `
-      <button class="mcard" data-src="${it.src}" data-id="${esc(it.id)}">
+      <button class="mcard" data-src="${esc(it.src)}" data-id="${esc(it.id)}">
         ${favMark(it)}
-        <img src="${esc(it.img)}" alt="" loading="lazy" referrerpolicy="no-referrer">
+        ${inFavs ? `<span class="zipb" role="button" aria-label="Ajouter un ZIP" title="Ajouter un ZIP : les .stl sont extraits dans Mes fichiers" data-zip="${k}">📦</span>` : ''}
+        ${it.img ? `<img src="${esc(it.img)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : `<span class="noimg">${it.src === 'zip' ? '📦' : '🧊'}</span>`}
         <span class="t">${esc(it.name)}</span>
-        <span class="m">${showSite ? `<i class="badge">${DIRECT.has(it.src) ? '⬇️ ' : ''}${esc(SOURCES[it.src]?.label || it.src)}</i> ` : ''}${esc(it.author)}${it.likes != null ? ' · ❤️ ' + it.likes : ''}</span>
+        <span class="m">${showSite ? `<i class="badge">${esc(site)}</i> ` : ''}${esc(it.author)}${it.likes != null ? ' · ❤️ ' + it.likes : ''}</span>
+        ${inFavs && it.files ? `<span class="m"><i class="badge files" role="button" data-favfiles="${k}">📂 ${it.files} fichier${it.files > 1 ? 's' : ''}</i></span>` : ''}
       </button>`;
 }
 // Garde les infos des vignettes affichées, pour ajouter un favori sans refaire de requête.
@@ -320,18 +360,89 @@ function onCardClick(e) {
   if (!c) return;
   const k = favKey(c.dataset.src, c.dataset.id);
   if (f) { e.stopPropagation(); toggleFav(shown.get(k) || favs.find(x => favKey(x.src, x.id) === k)); return; }
+  const fav = favs.find(x => favKey(x.src, x.id) === k);
+  if (e.target.closest('[data-zip]')) { e.stopPropagation(); pickZip(fav); return; }
+  if (e.target.closest('[data-favfiles]') || c.dataset.src === 'zip') { e.stopPropagation(); showFavFiles(fav || { src: c.dataset.src, id: c.dataset.id, name: '' }); return; }
   openDetail(c.dataset.src, c.dataset.id);
 }
 function renderFavs() {
   $('nFavs').textContent = favs.length ? `(${favs.length})` : '';
   $('favEmpty').hidden = favs.length > 0;
-  $('favGrid').innerHTML = favs.map(f => cardHTML(f, true)).join('');
+  $('favGrid').innerHTML = favs.map(f => cardHTML(f, true, true)).join('');
+}
+
+// ---- ZIP dans les favoris ----
+// 📦 sur un favori : le ZIP (téléchargé depuis Printables, Thingiverse…) est
+// rattaché à ce modèle. « Importer un ZIP » sans favori : le ZIP devient un favori.
+// Dans les deux cas, les .stl / .3mf sont extraits dans Mes fichiers.
+let zipTarget = null;
+function pickZip(fav) { zipTarget = fav || null; $('zipInput').click(); }
+$('zipBtn').addEventListener('click', () => pickZip(null));
+$('zipInput').addEventListener('change', async e => {
+  const target = zipTarget;
+  zipTarget = null;
+  for (const f of [...e.target.files]) {
+    try { await importZipToFav(f.name, await f.arrayBuffer(), target); } catch (err) { toast('⚠️ ' + f.name + ' : ' + err.message, 5000); }
+  }
+  e.target.value = '';
+});
+async function importZipToFav(name, data, target) {
+  toast('⏳ Extraction de ' + name + '…', 60000);
+  let files = await unpack(name, data);
+  if (!files.some(f => f.path)) {
+    if (!isZip(data)) throw new Error('ce n\'est pas une archive ZIP');
+    files = files.map(f => ({ ...f, path: f.name }));   // ZIP qui est en fait un .3mf
+  }
+  let fav = target && favs.find(x => favKey(x.src, x.id) === favKey(target.src, target.id));
+  if (!fav) {
+    fav = { src: 'zip', id: name + ':' + data.byteLength, name: name.replace(/\.zip$/i, ''), img: '', author: '', date: Date.now() };
+    const old = favs.find(x => favKey(x.src, x.id) === favKey(fav.src, fav.id));
+    if (old) fav = old; else favs.unshift(fav);
+  }
+  const k = favKey(fav.src, fav.id);
+  const meta = { src: fav.src === 'zip' ? 'zip' : fav.src, model: fav.name, fav: k, preview: fav.img || '' };
+  for (const f of files) f.id = await keepFile(f.name, f.data, { ...meta, fileId: k + '/' + name + '/' + f.path, zip: name });
+  // Compte les fichiers réellement rangés pour ce favori (un ZIP réimporté ne double pas).
+  fav.files = (await DB.all()).filter(m => m.fav === k).length;
+  fav.zip = name;
+  if (fav.src === 'zip') fav.author = `${fav.files} fichier${fav.files > 1 ? 's' : ''} 3D`;
+  saveFavs();
+  renderFavs();
+  toast(extractedMsg(files, name) + ' → 📂 Mes fichiers', 4000);
+  // Favori sans image : rendu 3D du premier fichier.
+  if (!fav.img) {
+    try {
+      const { renderThumb } = await import('./thumb.js');
+      const f = files.find(x => x.data.byteLength < 60e6);
+      if (f) { fav.img = await renderThumb(f.name, f.data, 400); saveFavs(); renderFavs(); }
+    } catch (err) { /* rendu 3D indisponible */ }
+  }
+}
+// Après suppression d'un fichier : remet à jour « 📂 N fichiers » des favoris.
+async function refreshFavCounts() {
+  if (!favs.some(f => f.files)) return;
+  const all = await DB.all();
+  let changed = false;
+  for (const f of favs) {
+    if (!f.files) continue;
+    const n = all.filter(m => m.fav === favKey(f.src, f.id)).length;
+    if (n !== f.files) { f.files = n; if (f.src === 'zip') f.author = `${n} fichier${n > 1 ? 's' : ''} 3D`; changed = true; }
+  }
+  if (changed) { saveFavs(); renderFavs(); }
+}
+function showFavFiles(fav) {
+  libFilter = { key: favKey(fav.src, fav.id), name: fav.name || fav.zip || 'Favori' };
+  cfg.libView = 'files'; saveCfg();
+  showLibView();
+  renderLibrary();
 }
 $('favGrid').addEventListener('click', onCardClick);
 $('libSeg').addEventListener('click', e => {
   const b = e.target.closest('button');
   if (!b) return;
-  cfg.libView = b.dataset.view; saveCfg(); showLibView();
+  cfg.libView = b.dataset.view; saveCfg();
+  if (libFilter) { libFilter = null; renderLibrary(); }
+  showLibView();
 });
 function showLibView() {
   const v = cfg.libView === 'favs' ? 'favs' : 'files';
@@ -505,13 +616,10 @@ $('dFiles').addEventListener('click', async e => {
   try {
     const data = await f.get();
     const meta = { src: curDetail.src, fileId: f.id, model: curDetail.name, preview: f.preview || curDetail.images[0] || '', url: curDetail.url };
-    if (b.dataset.act === 'keep') {
-      await keepFile(f.name, data, meta);
-      toast('💾 Gardé dans Mes fichiers');
-    } else {
-      keepFile(f.name, data, meta).catch(() => {});
-      openAtelier(f.name, data, curDetail.name);
-    }
+    const files = await keepAll(f.name, data, meta);
+    if (files.length > 1) toast(extractedMsg(files, f.name) + ' → 📂 Mes fichiers', 4000);
+    else if (b.dataset.act === 'keep') toast('💾 Gardé dans Mes fichiers');
+    else openAtelier(files[0].name, files[0].data, curDetail.name);
   } catch (err) {
     toast('⚠️ ' + err.message, 5000);
   } finally {
@@ -543,15 +651,16 @@ async function handleLink(text, { toLibrary = false } = {}) {
       for (const f of d.files) {
         toast(`⏳ ${++n}/${d.files.length} · ${f.name}`, 60000);
         const data = await f.get();
-        await keepFile(f.name, data, { src: d.src, fileId: f.id, model: d.name, preview: f.preview || d.images[0] || '', url: d.url });
+        await keepAll(f.name, data, { src: d.src, fileId: f.id, model: d.name, preview: f.preview || d.images[0] || '', url: d.url });
       }
       toast(`💾 ${n} fichier${n > 1 ? 's' : ''} ajouté${n > 1 ? 's' : ''} : ${d.name}`);
       return;
     }
     const { name, data } = await downloadModel(l.direct);
-    await keepFile(name, data, { src: 'lien', url: l.direct });
-    if (toLibrary) toast('💾 Ajouté à Mes fichiers : ' + name);
-    else openAtelier(name, data);
+    const files = await keepAll(name, data, { src: 'lien', url: l.direct });
+    if (files.length > 1) toast(extractedMsg(files, name) + ' → 📂 Mes fichiers', 4000);
+    else if (toLibrary) toast('💾 Ajouté à Mes fichiers : ' + files[0].name);
+    else openAtelier(files[0].name, files[0].data);
   } catch (e) { toast('⚠️ ' + e.message, 5000); }
 }
 
@@ -568,9 +677,10 @@ async function onShare(ev) {
     for (const f of ev.files || []) {
       const path = f.uri.startsWith('file:') || f.uri.startsWith('content:') ? f.uri : 'file://' + f.uri;
       const data = await (await fetch(Cap.convertFileSrc(path))).arrayBuffer();
-      const name = /\.(stl|3mf)$/i.test(f.name) ? f.name : (f.name || 'modele') + (new Uint8Array(data)[0] === 0x50 ? '.3mf' : '.stl');
-      await keepFile(name, data, { src: 'partage' });
-      openAtelier(name, data);
+      const name = /\.(stl|3mf|zip)$/i.test(f.name) ? f.name : (f.name || 'modele') + (isZip(data) ? '.zip' : '.stl');
+      const files = await keepAll(name, data, { src: 'partage' });
+      if (files.length > 1) { toast(extractedMsg(files, name), 4000); showTab('library'); }
+      else openAtelier(files[0].name, files[0].data);
       return;
     }
     const t = (ev.texts || []).join(' ') || ev.title || '';
