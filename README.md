@@ -93,11 +93,14 @@ collée à la main. Envoi `POST /api/files/local` (multipart, `print=true` pour
 lancer). En APK, fetch passe par CapacitorHttp : HTTP en clair autorisé
 (`network_security_config.xml`), pas de CORS.
 
-## Échelle
-Curseur (1 % → maximum du plateau) et **champ libre en %** (ex. 500 %) dans
-l'atelier ; cotes X/Y/Z en mm. Toute échelle est **ramenée à la taille du
-plateau** (plateau − 4 mm pour la jupe, 250 mm de haut), proportions et
-étirements conservés ; le maximum possible est affiché.
+## Échelle, rotation, mise sur le plateau
+Curseur (1 % → maximum du plateau) et **champ libre en %** (ex. 500 %) ; cotes
+X/Y/Z en mm. **Rotation sur le plateau** (axe vertical) : curseur ±180°, angle
+libre, ↺/↻ 15°, en plus des ↻ 90° X/Y/Z et de « À plat ».
+La pièce est **toujours posée et centrée**, et **forcée dans le volume
+d'impression** (plateau − 4 mm pour la jupe, 250 mm de haut) : si elle dépasse
+(chargement, rotation, échelle, cotes), elle est réduite d'office, proportions
+gardées ; le maximum possible est affiché.
 
 ## Nivellement du plateau
 Sonde BLTouch, maillage bilinéaire 5×5 (firmware ~/ender3-marlin). D'après la doc
@@ -138,6 +141,9 @@ dès que l'appli passe en arrière-plan) et à chaque allumage / extinction
 - Limite : le jeton de la **sauvegarde automatique** (`imprim-3d.ha`) reste en
   clair, la sauvegarde en a besoin sans interaction. Pour un vrai cloisonnement,
   saisir dans 🔌 Prise un jeton distinct de celui de la sauvegarde.
+
+Caméra (onglet 🖨️) affichée et interrogée **seulement pendant une impression
+ou une pause** (idem sur le dashboard HA).
 
 Après l'allumage, OctoPrint est connecté à l'imprimante (~15 s plus tard ;
 Home Assistant retente à +45 s).

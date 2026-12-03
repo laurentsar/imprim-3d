@@ -1065,22 +1065,22 @@ const bedLim = () => [cfg.bed - 4, cfg.bed - 4, MAX_Z];
 const fitFactor = () => (A.size ? Math.min(...A.size.map((d, k) => (d > 0 ? bedLim()[k] / d : Infinity))) : Infinity);
 // Échelle uniforme maximale en %, d'après la taille actuelle.
 const maxPct = () => { const f = fitFactor(); return isFinite(f) ? A.scale[0] * f : Infinity; };
-// Applique une nouvelle échelle, ramenée à la taille du plateau si besoin
-// (proportions et étirements conservés).
-function setScale(next) {
-  A.scale = next;
-  updateMesh();
-  const f = fitFactor();
-  if (f < 0.9995) {
-    A.scale = A.scale.map(v => v * f);
-    updateMesh();
-    const [x, y, z] = A.size;
-    toast(`📏 Limité au plateau : ${x.toFixed(0)} × ${y.toFixed(0)} × ${z.toFixed(0)} mm`, 3500);
-  }
-}
+// Applique une nouvelle échelle (ramenée au plateau par updateMesh).
+function setScale(next) { A.scale = next; updateMesh(); }
+// La pièce est toujours posée (Z = 0) et centrée par prepare() ; si elle dépasse
+// le volume d'impression (chargement, rotation, échelle, cotes), elle est
+// réduite d'office pour tenir sur le plateau, proportions gardées.
 function updateMesh() {
   A.tris = prepare(currentRaw(), { rot: A.rot, scale: A.scale });
-  const b = bounds(A.tris);
+  let b = bounds(A.tris);
+  const lim = bedLim();
+  const f = Math.min(...b.size.map((d, k) => (d > 0 ? lim[k] / d : Infinity)));
+  if (f < 0.9995) {
+    A.scale = A.scale.map(v => v * f * 0.9999);
+    A.tris = prepare(currentRaw(), { rot: A.rot, scale: A.scale });
+    b = bounds(A.tris);
+    toast(`📏 Pièce ramenée sur le plateau : ${b.size.map(d => d.toFixed(0)).join(' × ')} mm (${Math.round(A.scale[0] * 10) / 10} %)`, 4000);
+  }
   const [x, y, z] = b.size;
   A.size = b.size;
   const big = x > cfg.bed + 0.05 || y > cfg.bed + 0.05 || z > MAX_Z + 0.05;
@@ -1088,6 +1088,7 @@ function updateMesh() {
   $('aSize').textContent = `${x.toFixed(1)} × ${y.toFixed(1)} × ${z.toFixed(1)} mm${pct}` + (big ? ' — trop grand pour le plateau !' : '');
   $('aSize').classList.toggle('bad', big);
   ['aDimX', 'aDimY', 'aDimZ'].forEach((id, k) => { if (document.activeElement !== $(id)) $(id).value = b.size[k].toFixed(1); });
+  showRotZ();
   showScale();
   const mp = maxPct();
   $('aScale').max = isFinite(mp) ? Math.max(1, Math.floor(mp)) : 400;
@@ -1107,6 +1108,29 @@ function showScale() {
   if (document.activeElement !== $('aScaleN')) $('aScaleN').value = uni ? Math.round(a * 10) / 10 : '';
 }
 const fmtPct = v => Math.round(v).toString();
+// Rotation autour de l'axe vertical (pivoter la pièce à plat sur le plateau),
+// affichée entre -180° et 180°.
+const normDeg = d => { d = ((d % 360) + 540) % 360 - 180; return Math.abs(d) < 1e-9 ? 0 : d; };
+function showRotZ() {
+  const d = normDeg(A.rot[2] || 0);
+  $('aRotZ').value = Math.round(d);
+  $('aRotZV').textContent = (Math.round(d * 10) / 10).toLocaleString('fr-FR') + '°';
+  if (document.activeElement !== $('aRotZN')) $('aRotZN').value = Math.round(d * 10) / 10;
+}
+const setRotZ = d => { A.rot = [...A.rot]; A.rot[2] = normDeg(d); updateMesh(); };
+$('aRotZ').addEventListener('input', () => { $('aRotZV').textContent = $('aRotZ').value + '°'; });
+$('aRotZ').addEventListener('change', () => setRotZ(+$('aRotZ').value));
+$('aRotZN').addEventListener('change', () => {
+  const v = parseFloat(String($('aRotZN').value).replace(',', '.'));
+  $('aRotZN').blur();
+  if (!A.tris || !isFinite(v)) { updateMesh(); return; }
+  setRotZ(v);
+});
+document.querySelectorAll('[data-rotz]').forEach(b => b.addEventListener('click', () => {
+  if (!A.tris) return;
+  const k = +b.dataset.rotz;
+  setRotZ(k ? (A.rot[2] || 0) + k : 0);
+}));
 $('aObj').addEventListener('change', () => { A.sel = +$('aObj').value; A.rot = bestFlatRotation(currentRaw()); updateMesh(); });
 document.querySelectorAll('[data-rot]').forEach(b => b.addEventListener('click', () => {
   const k = +b.dataset.rot;
@@ -1323,7 +1347,7 @@ async function refreshPrinter(force) {
     $('prTool').textContent = fmtT(t.tool0);
     $('prBed').textContent = fmtT(t.bed);
     const active = flags.printing || flags.paused;
-    lastPr = { active: !!active, tool: t.tool0?.actual || 0 };
+    lastPr = { active: !!active, tool: t.tool0?.actual || 0, at: Date.now() };
     $('prJob').hidden = !active;
     if (active) {
       const pct = job?.progress?.completion || 0;
@@ -1350,9 +1374,13 @@ async function refreshPrinter(force) {
 // Caméra : image rafraîchie toutes les 2 s, indépendamment d'OctoPrint.
 // L'image suivante n'est demandée qu'une fois la précédente chargée (ou en échec).
 let camBusy = false, camFails = 0;
+// Caméra seulement pendant une impression (ou une pause) : le téléphone
+// OctoPrint n'est pas sollicité le reste du temps. État vieux de > 20 s = arrêt.
 function refreshCam() {
-  const show = curTab === 'printer' && !!cfg.cam;
+  const printing = lastPr.active && Date.now() - (lastPr.at || 0) < 20000;
+  const show = curTab === 'printer' && !!cfg.cam && printing;
   $('camCard').hidden = !show;
+  if (!show && $('camImg').src) { $('camImg').removeAttribute('src'); $('camMsg').textContent = '📷 Chargement…'; }
   if (!show || document.hidden || camBusy) return;
   camBusy = true;
   const im = new Image();

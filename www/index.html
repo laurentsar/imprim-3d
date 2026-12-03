@@ -251,6 +251,11 @@
         <button id="aFlat" title="Poser la plus grande face sur le plateau">⬇️ À plat</button>
         <button id="aReset">↺</button>
       </div>
+      <label class="fld">Rotation sur le plateau <b id="aRotZV">0°</b><input id="aRotZ" type="range" min="-180" max="180" step="1" value="0" /></label>
+      <div class="row between wrap scale-free">
+        <label class="dims-pct">Angle libre<input id="aRotZN" type="number" inputmode="decimal" step="any" value="0" /><span>°</span></label>
+        <div class="btns tight"><button type="button" data-rotz="-15">↺ 15°</button><button type="button" data-rotz="15">↻ 15°</button><button type="button" data-rotz="0">0°</button></div>
+      </div>
       <label class="fld">Échelle <b id="aScaleV">100 %</b><input id="aScale" type="range" min="1" max="400" step="1" value="100" /></label>
       <div class="row between wrap scale-free">
         <label class="dims-pct">Échelle libre<input id="aScaleN" type="number" inputmode="decimal" min="1" step="any" value="100" /><span>%</span></label>
@@ -356,7 +361,7 @@
   <script src="vendor/jszip.min.js"></script>
   <script>
     window.UPDATE_REPO = 'laurentsar/imprim-3d';
-    window.APP_VERSION = '1.15';
+    window.APP_VERSION = '1.16';
   </script>
   <script type="module" src="app.js"></script>
   <script src="update-check.js"></script>
