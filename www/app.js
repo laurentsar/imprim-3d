@@ -1115,7 +1115,7 @@ async function openAtelier(name, data, model = '', { litho = false, replace = fa
   $('aResult').hidden = true;
   $('aProg').hidden = true;
   $('aSize').textContent = '⏳ Lecture du fichier…';
-  A.name = name; A.model = model; A.gcode = null; A.rot = [0, 0, 0]; A.scale = [100, 100, 100];
+  A.name = name; A.model = model; A.gcode = null; A.rot = [0, 0, 0]; A.scale = [100, 100, 100]; A.copies = 1;
   showScale();
   try {
     const { objects } = await loadModel(name, data);
@@ -1149,7 +1149,7 @@ function applyLithoPreset() {
 function atelierClose() {
   if (A.savedSlice) { cfg.slice = A.savedSlice; A.savedSlice = null; saveCfg(); loadSliceForm(); }
   if (A.viewer) { A.viewer.dispose(); A.viewer = null; }
-  A.objects = []; A.tris = null; A.gcode = null;
+  A.objects = []; A.tris = null; A.plate = null; A.gcode = null;
 }
 const currentRaw = () => A.sel < 0 ? concat(A.objects.map(o => o.tris)) : A.objects[A.sel].tris;
 
@@ -1163,6 +1163,40 @@ const fitFactor = () => (A.size ? Math.min(...A.size.map((d, k) => (d > 0 ? bedL
 const maxPct = () => { const f = fitFactor(); return isFinite(f) ? A.scale[0] * f : Infinity; };
 // Applique une nouvelle échelle (ramenée au plateau par updateMesh).
 function setScale(next) { A.scale = next; updateMesh(); }
+// Copies : n exemplaires de la pièce en grille sur le plateau, 5 mm d'écart
+// (jupe autour de l'ensemble). Le nombre est plafonné à ce qui tient.
+const COPY_GAP = 5;
+function layoutCopies(tris, n) {
+  const b = bounds(tris), [x, y] = b.size, W = cfg.bed - 4;
+  const maxCols = Math.max(1, Math.floor((W + COPY_GAP) / (x + COPY_GAP)));
+  const maxRows = Math.max(1, Math.floor((W + COPY_GAP) / (y + COPY_GAP)));
+  const max = maxCols * maxRows;
+  n = Math.max(1, Math.min(n, max));
+  if (n === 1) return { tris, n, max };
+  let cols = Math.min(maxCols, Math.ceil(Math.sqrt(n)));
+  let rows = Math.ceil(n / cols);
+  if (rows > maxRows) { cols = maxCols; rows = Math.ceil(n / cols); }
+  const parts = [];
+  for (let i = 0; i < n; i++) {
+    const c = i % cols, r = Math.floor(i / cols);
+    const dx = (c - (cols - 1) / 2) * (x + COPY_GAP), dy = ((rows - 1) / 2 - r) * (y + COPY_GAP);
+    const o = new Float32Array(tris.length);
+    for (let k = 0; k < tris.length; k += 3) { o[k] = tris[k] + dx; o[k + 1] = tris[k + 1] + dy; o[k + 2] = tris[k + 2]; }
+    parts.push(o);
+  }
+  return { tris: concat(parts), n, max };
+}
+function showCopies() {
+  $('aCopyN').textContent = A.copies;
+  $('aCopyMax').textContent = A.maxCopies > 1 ? `max ${A.maxCopies}` : 'une seule tient sur le plateau';
+  $('aCopyMinus').disabled = A.copies <= 1;
+  $('aCopyPlus').disabled = A.copies >= (A.maxCopies || 1);
+}
+const setCopies = n => { if (!A.tris) return; A.copies = n; updateMesh(); };
+$('aCopyMinus').addEventListener('click', () => setCopies((A.copies || 1) - 1));
+$('aCopyPlus').addEventListener('click', () => setCopies((A.copies || 1) + 1));
+$('aCopyMax').addEventListener('click', () => { if (A.maxCopies > 1) setCopies(A.maxCopies); });
+
 // La pièce est toujours posée (Z = 0) et centrée par prepare() ; si elle dépasse
 // le volume d'impression (chargement, rotation, échelle, cotes), elle est
 // réduite d'office pour tenir sur le plateau, proportions gardées.
@@ -1191,7 +1225,12 @@ function updateMesh() {
   showScale();
   $('aScaleMax').textContent = isFinite(mp) ? `max ${Math.floor(mp).toLocaleString('fr-FR')} % (plateau)` : '';
   $('aSlice').disabled = big;
-  A.viewer && A.viewer.show(A.tris, big);
+  const L = layoutCopies(A.tris, A.copies || 1);
+  if (L.n < (A.copies || 1)) toast(`🧩 ${L.n} copie${L.n > 1 ? 's' : ''} au plus sur le plateau à cette taille`, 3500);
+  A.copies = L.n; A.maxCopies = L.max; A.plate = L.tris;
+  if (A.copies > 1) $('aSize').textContent += ` · 🧩 ×${A.copies}`;
+  showCopies();
+  A.viewer && A.viewer.show(A.plate, big);
   A.gcode = null;
   $('aResult').hidden = true;
 }
@@ -1232,7 +1271,7 @@ document.querySelectorAll('[data-rotz]').forEach(b => b.addEventListener('click'
   setRotZ(k ? (A.rot[2] || 0) + k : 0);
 }));
 $('aFull').addEventListener('click', () => {
-  if (A.tris) openLightbox([{ tris: A.tris, cap: A.name }], 0);
+  if (A.tris) openLightbox([{ tris: A.plate || A.tris, cap: A.name + (A.copies > 1 ? ' ×' + A.copies : '') }], 0);
 });
 $('aObj').addEventListener('change', () => { A.sel = +$('aObj').value; A.rot = bestFlatRotation(currentRaw()); updateMesh(); });
 document.querySelectorAll('[data-rot]').forEach(b => b.addEventListener('click', () => {
@@ -1317,7 +1356,7 @@ async function slice() {
       $('aProgTxt').textContent = `Tranchage… ${p.toFixed(0)} %`;
     });
     $('aProgTxt').textContent = 'Tranchage…';
-    const { gcode, metadata } = await slicer.slice(toBinarySTL(A.tris), 'stl');
+    const { gcode, metadata } = await slicer.slice(toBinarySTL(A.plate || A.tris), 'stl');   // toutes les copies
     let g = new TextDecoder().decode(gcode);
     const grams = filamentGrams(metadata.filamentUsage, opts.material);
     // En-tête : CuraEngine laisse des valeurs factices que le Cura de bureau remplace.
@@ -1346,7 +1385,7 @@ function gcodeName() {
   const base = (A.name || 'modele').replace(/\.(stl|3mf)$/i, '').normalize('NFD').replace(/[̀-ͯ]/g, '')
     .replace(/[^\w.-]+/g, '_').replace(/_+/g, '_').slice(0, 50);
   const o = A.meta.opts;
-  return `${base}_${o.material}_${A.meta.layerHeight}mm_${o.infill}pc.gcode`;
+  return `${base}${A.copies > 1 ? '_x' + A.copies : ''}_${o.material}_${A.meta.layerHeight}mm_${o.infill}pc.gcode`;
 }
 // ---- nivellement du plateau (BLTouch, maillage bilinéaire 5×5) ----
 // Recommandations Marlin (G29 bilinéaire / M420) : maillage enregistré en EEPROM

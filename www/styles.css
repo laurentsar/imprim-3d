@@ -263,3 +263,11 @@ button.ghost { background: transparent; }
 .fold[open] > summary { border-bottom: 1px solid var(--line); }
 .fold > :not(summary) { margin-left: 10px; margin-right: 10px; }
 .fold > :last-child { margin-bottom: 10px; }
+
+/* atelier : copies */
+.copies { align-items: center; gap: 8px; margin: 4px 0 8px; font-size: 14px; }
+.copy-ctl { display: inline-flex; align-items: center; gap: 6px; }
+.copy-ctl button { width: 36px; height: 36px; padding: 0; border-radius: 50%; font-size: 18px; }
+.copy-ctl button:disabled { opacity: .4; }
+.copy-ctl b { min-width: 24px; text-align: center; }
+.linkish { background: none; border: 0; color: var(--acc2); text-decoration: underline; padding: 4px; }

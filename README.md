@@ -110,6 +110,8 @@ jeton ou pas → bouton « 🌐 Chercher sur Thingiverse » (site), fichier réc
 ## Échelle, rotation, mise sur le plateau
 Dans l'atelier, **🔄 Rotation** et **📏 Échelle & taille** sont des menus dépliants **fermés par
 défaut** ; leur titre résume les valeurs (angles, %, cotes).
+**🧩 Copies** (− / ＋ / max) : N exemplaires en grille sur le plateau, 5 mm d'écart, plafonné à ce
+qui tient ; l'aperçu, le plein écran et le tranchage prennent toutes les copies (G-code `_xN`).
 Curseur (1 % → maximum du plateau) et **champ libre en %** (ex. 500 %) ; cotes
 X/Y/Z en mm. **Rotation sur le plateau** (axe vertical) : curseur ±180°, angle
 libre, ↺/↻ 15°, en plus des ↻ 90° X/Y/Z et de « À plat ».
