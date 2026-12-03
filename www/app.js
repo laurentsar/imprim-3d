@@ -16,6 +16,8 @@ const isNative = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
 const CFG_KEY = 'imprim3d:cfg';
 const cfg = Object.assign({
   octoUrl: 'http://192.168.1.91:5000', octoKey: '', cam: 'http://192.168.1.91:5001/snapshot', tvToken: '', bed: 220,
+  // Prise de l'imprimante : Home Assistant par défaut (« Aucune » dans ⚙️ pour masquer le bouton).
+  plugType: 'ha', plugEntity: 'switch.prise_imprimante_3d',
   slice: { ...DEFAULT_OPTS },
 }, (() => { try { return JSON.parse(localStorage.getItem(CFG_KEY)) || {}; } catch (e) { return {}; } })());
 const saveCfg = () => { try { localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); } catch (e) { /* stockage indisponible */ } };
@@ -1500,10 +1502,25 @@ function showLocked() {
   $('plugBtn').textContent = '🔓 Déverrouiller';
   $('plugBtn').className = 'primary';
 }
+// Carte toujours visible tant qu'une commande est choisie : s'il manque un
+// réglage, le bouton mène à ⚙️ au lieu de disparaître.
+function showPlugSetup(why) {
+  plugOn = null;
+  $('plugState').textContent = '⚙️ ' + why;
+  $('plugBtn').textContent = '⚙️ Régler';
+  $('plugBtn').className = '';
+}
+function plugMissing() {
+  if (cfg.plugType === 'ha') return !String(cfg.plugEntity || '').trim() ? 'entité HA à saisir' : 'adresse Home Assistant à saisir';
+  if (cfg.plugType === 'psu') return 'OctoPrint à régler';
+  if (cfg.plugType === 'tasmota') return 'adresse de la prise à saisir';
+  return '';
+}
 async function refreshPlug() {
   const p = plug();
-  $('plugCard').hidden = !p;
-  if (!p || plugBusy) return;
+  $('plugCard').hidden = !cfg.plugType;
+  if (!p) { if (cfg.plugType) showPlugSetup(plugMissing()); return; }
+  if (plugBusy) return;
   if (p.locked) { showLocked(); return; }
   try {
     const on = await p.state();
@@ -1513,6 +1530,7 @@ async function refreshPlug() {
 }
 $('plugBtn').addEventListener('click', async () => {
   let p = plug();
+  if (!p && cfg.plugType) { showTab('settings'); setTimeout(() => $('cfgPlugType').scrollIntoView({ behavior: 'smooth', block: 'center' }), 50); return; }
   if (!p || plugBusy) return;
   if (p.locked) {
     try { await unlockHa(); } catch (e) { toast('⚠️ ' + e.message, 5000); return; }

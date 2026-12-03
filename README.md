@@ -119,7 +119,7 @@ M48 (répétabilité de la sonde, terminal OctoPrint), G29, M500. L'offset Z res
 ## Prise de l'imprimante
 ⚙️ Réglages → 🔌 Prise de l'imprimante (`www/plug.js`), puis bouton **⏻** en tête
 de 🖨️ Imprimante (visible même si l'imprimante est éteinte) :
-- **Home Assistant** : entité `switch.…` (ou `light.…` / `input_boolean.…`).
+- **Home Assistant** (par défaut, `switch.prise_imprimante_3d`) : entité `switch.…` (ou `light.…` / `input_boolean.…`).
   Allumage `turn_on` ; extinction par le script HA **`script.imprimante_3d_eteindre`**
   (réglable, vide = `turn_off` direct) : refuse pendant une impression, attend
   buse < 50 °C, revérifie, coupe, notifie Telegram (package `octoprint.yaml` de
