@@ -112,6 +112,10 @@ Dans l'atelier, **🔄 Rotation** et **📏 Échelle & taille** sont des menus d
 défaut** ; leur titre résume les valeurs (angles, %, cotes).
 **🧩 Copies** (− / ＋ / max) : N exemplaires en grille sur le plateau, 5 mm d'écart, plafonné à ce
 qui tient ; l'aperçu, le plein écran et le tranchage prennent toutes les copies (G-code `_xN`).
+**🔄 Rotation auto des copies** (case, active par défaut) : si l'orientation actuelle ne loge pas
+le nombre demandé, la pièce est tournée sur le plateau (angles 0-175°, pas de 5°) vers le plus petit
+angle qui le permet ; « max » vise la meilleure orientation. Grille uniforme (toutes les copies
+dans le même sens).
 Curseur (1 % → maximum du plateau) et **champ libre en %** (ex. 500 %) ; cotes
 X/Y/Z en mm. **Rotation sur le plateau** (axe vertical) : curseur ±180°, angle
 libre, ↺/↻ 15°, en plus des ↻ 90° X/Y/Z et de « À plat ».

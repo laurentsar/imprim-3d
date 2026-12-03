@@ -1186,16 +1186,48 @@ function layoutCopies(tris, n) {
   }
   return { tris: concat(parts), n, max };
 }
+// Rotation auto des copies : essaie la pièce tournée sur le plateau (0-175°,
+// pas de 5°) et calcule combien d'exemplaires tiennent en grille à chaque angle.
+// Renvoie le plus petit angle qui loge `need` copies, sinon celui qui en loge le plus.
+function copiesAt(w, h) {
+  const W = cfg.bed - 4;
+  return Math.max(1, Math.floor((W + COPY_GAP) / (w + COPY_GAP))) * Math.max(1, Math.floor((W + COPY_GAP) / (h + COPY_GAP)))
+    * (w <= W && h <= W ? 1 : 0);
+}
+function bestCopyAngle(tris, need) {
+  // sous-échantillonnage : au plus ~60 000 sommets suffisent pour l'emprise
+  const step = Math.max(1, Math.floor(tris.length / 3 / 60000)) * 3;
+  let best = null;
+  for (let a = 0; a < 180; a += 5) {
+    const r = a * Math.PI / 180, c = Math.cos(r), sn = Math.sin(r);
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (let i = 0; i < tris.length; i += step) {
+      const x = tris[i] * c - tris[i + 1] * sn, y = tris[i] * sn + tris[i + 1] * c;
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+    }
+    const n = copiesAt(x1 - x0, y1 - y0);
+    const off = a > 90 ? a - 180 : a;   // angle signé le plus court
+    const cand = { angle: off, max: n };
+    if (!best) { best = cand; continue; }
+    const okC = n >= need, okB = best.max >= need;
+    if (okC && !okB) best = cand;
+    else if (okC === okB && (okC ? Math.abs(off) < Math.abs(best.angle) : n > best.max || (n === best.max && Math.abs(off) < Math.abs(best.angle)))) best = cand;
+  }
+  return best;
+}
 function showCopies() {
   $('aCopyN').textContent = A.copies;
   $('aCopyMax').textContent = A.maxCopies > 1 ? `max ${A.maxCopies}` : 'une seule tient sur le plateau';
   $('aCopyMinus').disabled = A.copies <= 1;
-  $('aCopyPlus').disabled = A.copies >= (A.maxCopies || 1);
+  $('aCopyPlus').disabled = A.copies >= (A.maxCopiesAny || A.maxCopies || 1);
+  if (A.maxCopiesAny > A.maxCopies) $('aCopyMax').textContent = `max ${A.maxCopiesAny} (en tournant)`;
+  $('aCopyRot').checked = cfg.copyAutoRot !== false;
 }
+$('aCopyRot').addEventListener('change', () => { cfg.copyAutoRot = $('aCopyRot').checked; saveCfg(); if (A.tris) updateMesh(); });
 const setCopies = n => { if (!A.tris) return; A.copies = n; updateMesh(); };
 $('aCopyMinus').addEventListener('click', () => setCopies((A.copies || 1) - 1));
 $('aCopyPlus').addEventListener('click', () => setCopies((A.copies || 1) + 1));
-$('aCopyMax').addEventListener('click', () => { if (A.maxCopies > 1) setCopies(A.maxCopies); });
+$('aCopyMax').addEventListener('click', () => { const m = A.maxCopiesAny || A.maxCopies; if (m > 1) setCopies(m); });
 
 // La pièce est toujours posée (Z = 0) et centrée par prepare() ; si elle dépasse
 // le volume d'impression (chargement, rotation, échelle, cotes), elle est
@@ -1225,9 +1257,26 @@ function updateMesh() {
   showScale();
   $('aScaleMax').textContent = isFinite(mp) ? `max ${Math.floor(mp).toLocaleString('fr-FR')} % (plateau)` : '';
   $('aSlice').disabled = big;
+  // Plusieurs copies + rotation auto : tourner la pièce si un autre angle en loge davantage.
+  let maxAny = null;
+  if ((A.copies || 1) > 1 && cfg.copyAutoRot !== false && !A._rotating) {
+    const best = bestCopyAngle(A.tris, A.copies);
+    maxAny = best.max;
+    const [bx, by] = bounds(A.tris).size, curMax = copiesAt(bx, by);
+    // seulement si l'orientation actuelle ne loge pas le nombre demandé
+    if (best.angle && curMax < A.copies && best.max > curMax) {
+      A.rot = [...A.rot]; A.rot[2] = normDeg((A.rot[2] || 0) + best.angle);
+      A._rotating = true;
+      try { updateMesh(); } finally { A._rotating = false; }
+      toast(`🔄 Pièce tournée de ${best.angle}° pour loger ${Math.min(A.copies, best.max)} copies`, 3500);
+      return;
+    }
+  }
   const L = layoutCopies(A.tris, A.copies || 1);
   if (L.n < (A.copies || 1)) toast(`🧩 ${L.n} copie${L.n > 1 ? 's' : ''} au plus sur le plateau à cette taille`, 3500);
   A.copies = L.n; A.maxCopies = L.max; A.plate = L.tris;
+  // « max » vise ce que permet la meilleure orientation (rotation auto)
+  A.maxCopiesAny = cfg.copyAutoRot !== false ? Math.max(L.max, maxAny ?? (A.tris ? bestCopyAngle(A.tris, 1e6).max : 1)) : L.max;
   if (A.copies > 1) $('aSize').textContent += ` · 🧩 ×${A.copies}`;
   showCopies();
   A.viewer && A.viewer.show(A.plate, big);

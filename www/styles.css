@@ -271,3 +271,4 @@ button.ghost { background: transparent; }
 .copy-ctl button:disabled { opacity: .4; }
 .copy-ctl b { min-width: 24px; text-align: center; }
 .linkish { background: none; border: 0; color: var(--acc2); text-decoration: underline; padding: 4px; }
+.copy-rot { margin: -4px 2px 8px; }

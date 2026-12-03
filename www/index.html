@@ -250,6 +250,7 @@
         <span class="copy-ctl"><button type="button" id="aCopyMinus" aria-label="Une copie de moins">−</button><b id="aCopyN">1</b><button type="button" id="aCopyPlus" aria-label="Une copie de plus">＋</button></span>
         <button type="button" class="linkish small" id="aCopyMax" title="Remplir le plateau">max</button>
       </div>
+      <label class="chk small copy-rot"><input type="checkbox" id="aCopyRot" checked /> 🔄 Tourner la pièce pour loger plus de copies</label>
       <label class="fld" id="aObjWrap" hidden>Objet<select id="aObj"></select></label>
       <details class="fold">
         <summary>🔄 Rotation <span class="fold-v" id="aRotSum">0°</span></summary>
@@ -374,7 +375,7 @@
   <script src="vendor/jszip.min.js"></script>
   <script>
     window.UPDATE_REPO = 'laurentsar/imprim-3d';
-    window.APP_VERSION = '1.22';
+    window.APP_VERSION = '1.23';
   </script>
   <script type="module" src="app.js"></script>
   <script src="update-check.js"></script>
