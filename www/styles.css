@@ -252,3 +252,14 @@ button.ghost { background: transparent; }
 .zgroup summary .meta { font-size: 12px; color: var(--muted); }
 .zgroup .zdel { flex: none; padding: 6px 9px; }
 .zgroup > .item { margin: 0 8px 8px 22px; }
+
+/* atelier : menus dépliants (fermés par défaut) */
+.fold { border: 1px solid var(--line); border-radius: 12px; margin: 8px 0; background: var(--panel); }
+.fold > summary { display: flex; align-items: center; gap: 8px; padding: 10px 12px; cursor: pointer; list-style: none; font-weight: 600; }
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary::after { content: '▸'; margin-left: auto; color: var(--muted); transition: transform .15s; }
+.fold[open] > summary::after { transform: rotate(90deg); }
+.fold > summary .fold-v { font-weight: 400; font-size: 13px; color: var(--muted); }
+.fold[open] > summary { border-bottom: 1px solid var(--line); }
+.fold > :not(summary) { margin-left: 10px; margin-right: 10px; }
+.fold > :last-child { margin-bottom: 10px; }

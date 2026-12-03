@@ -1202,6 +1202,7 @@ function showScale() {
   $('aScale').value = Math.round(uni ? a : (a + b + c) / 3);
   $('aScaleV').textContent = uni ? (Math.round(a * 10) / 10).toLocaleString('fr-FR') + ' %' : `${fmtPct(a)} / ${fmtPct(b)} / ${fmtPct(c)} %`;
   if (document.activeElement !== $('aScaleN')) $('aScaleN').value = uni ? Math.round(a * 10) / 10 : '';
+  $('aScaleSum').textContent = $('aScaleV').textContent + (A.size ? ' · ' + A.size.map(v => v.toFixed(0)).join(' × ') + ' mm' : '');
 }
 const fmtPct = v => Math.round(v).toString();
 // Rotation autour de l'axe vertical (pivoter la pièce à plat sur le plateau),
@@ -1212,6 +1213,9 @@ function showRotZ() {
   $('aRotZ').value = Math.round(d);
   $('aRotZV').textContent = (Math.round(d * 10) / 10).toLocaleString('fr-FR') + '°';
   if (document.activeElement !== $('aRotZN')) $('aRotZN').value = Math.round(d * 10) / 10;
+  // résumé du menu fermé : rotations 90° X/Y + angle sur le plateau
+  const rx = normDeg(A.rot[0] || 0), ry = normDeg(A.rot[1] || 0);
+  $('aRotSum').textContent = (rx || ry ? `X ${Math.round(rx)}° · Y ${Math.round(ry)}° · ` : '') + `plateau ${(Math.round(d * 10) / 10).toLocaleString('fr-FR')}°`;
 }
 const setRotZ = d => { A.rot = [...A.rot]; A.rot[2] = normDeg(d); updateMesh(); };
 $('aRotZ').addEventListener('input', () => { $('aRotZV').textContent = $('aRotZ').value + '°'; });

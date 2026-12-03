@@ -108,6 +108,8 @@ Sélecteur « 🗂️ catégorie » sous les tris (hors recherche) :
 jeton ou pas → bouton « 🌐 Chercher sur Thingiverse » (site), fichier récupéré par Partager → Imprim 3D.
 
 ## Échelle, rotation, mise sur le plateau
+Dans l'atelier, **🔄 Rotation** et **📏 Échelle & taille** sont des menus dépliants **fermés par
+défaut** ; leur titre résume les valeurs (angles, %, cotes).
 Curseur (1 % → maximum du plateau) et **champ libre en %** (ex. 500 %) ; cotes
 X/Y/Z en mm. **Rotation sur le plateau** (axe vertical) : curseur ±180°, angle
 libre, ↺/↻ 15°, en plus des ↻ 90° X/Y/Z et de « À plat ».
