@@ -1,19 +1,21 @@
 // Prise commandée de l'imprimante : Home Assistant, plugin OctoPrint
 // « PSU Control » ou prise Tasmota. Toutes renvoient on: true / false / null.
 //
-// Home Assistant : entité switch.* (ou light.*, input_boolean.*), services
-// <domaine>/turn_on et turn_off ; adresse et jeton repris de la sauvegarde
-// automatique (clé « imprim-3d.ha ») s'ils ne sont pas saisis ici.
+// Home Assistant : entité switch.* (ou light.*, input_boolean.*), allumage par
+// <domaine>/turn_on. Extinction par le script HA sécurisé (par défaut
+// script.imprimante_3d_eteindre : refuse pendant une impression, attend que la
+// buse refroidisse, coupe, notifie) ; sans script, <domaine>/turn_off direct.
+// Le jeton vient du verrou empreinte (bio.js) : null tant qu'il n'est pas
+// déverrouillé → la prise est « verrouillée ».
 // PSU Control : POST /api/plugin/psucontrol {command: getPSUState|turnPSUOn|turnPSUOff}.
 // Tasmota : GET /cm?cmnd=Power[%20On|%20Off] → {"POWER":"ON"}.
 
 const HA_BACKUP_KEY = 'imprim-3d.ha';
 
-function haConf(c) {
-  let b = {};
-  try { b = JSON.parse(localStorage.getItem(HA_BACKUP_KEY) || '{}'); } catch (e) { /* rien */ }
-  return { url: String(c.haUrl || b.url || '').trim().replace(/\/+$/, ''), token: String(c.haToken || b.token || '').trim() };
+export function haBackup() {
+  try { return JSON.parse(localStorage.getItem(HA_BACKUP_KEY) || '{}'); } catch (e) { return {}; }
 }
+export const haUrl = c => String(c.haUrl || haBackup().url || '').trim().replace(/\/+$/, '');
 
 async function getJson(url, opts, what) {
   let r;
@@ -25,23 +27,37 @@ async function getJson(url, opts, what) {
   try { return t ? JSON.parse(t) : null; } catch (e) { return null; }
 }
 
-// cfg : réglages de l'app ; octo : client OctoPrint (pour PSU Control).
-export function makePlug(cfg, octo) {
+// cfg : réglages de l'app ; octo : client OctoPrint (pour PSU Control) ;
+// getToken : jeton HA déverrouillé ou null.
+export function makePlug(cfg, octo, getToken = () => null) {
   const type = cfg.plugType || '';
   if (type === 'ha') {
     const ent = String(cfg.plugEntity || '').trim();
-    const { url, token } = haConf(cfg);
-    if (!ent || !url || !token) return null;
+    const url = haUrl(cfg);
+    if (!ent || !url) return null;
+    const token = getToken();
+    if (!token) return { label: 'Home Assistant', locked: true };
     const dom = ent.split('.')[0];
+    const script = String(cfg.plugOffScript ?? 'script.imprimante_3d_eteindre').trim();
     const h = { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' };
+    const st = async e => (await getJson(url + '/api/states/' + encodeURIComponent(e), { headers: h }, 'Home Assistant')) || {};
+    const call = (svc, body) => getJson(url + '/api/services/' + svc, { method: 'POST', headers: h, body: JSON.stringify(body) }, 'Home Assistant');
     return {
       label: 'Home Assistant',
+      safeOff: !!script,
       async state() {
-        const j = await getJson(url + '/api/states/' + encodeURIComponent(ent), { headers: h }, 'Home Assistant');
-        return j && j.state === 'on' ? true : j && j.state === 'off' ? false : null;
+        const j = await st(ent);
+        return j.state === 'on' ? true : j.state === 'off' ? false : null;
+      },
+      // true = le script d'extinction attend que la buse refroidisse.
+      async pending() {
+        if (!script) return false;
+        try { return (await st(script)).state === 'on'; } catch (e) { return false; }
       },
       async set(on) {
-        await getJson(url + `/api/services/${dom}/turn_${on ? 'on' : 'off'}`, { method: 'POST', headers: h, body: JSON.stringify({ entity_id: ent }) }, 'Home Assistant');
+        if (on) return call(`${dom}/turn_on`, { entity_id: ent });
+        if (!script) return call(`${dom}/turn_off`, { entity_id: ent });
+        return call('script/turn_on', { entity_id: script, variables: { source: 'appli Imprim 3D' } });
       },
     };
   }

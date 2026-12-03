@@ -4,7 +4,8 @@ import { SOURCES, allSources, parseLink, downloadModel } from './sources.js';
 import { loadModel, prepare, bounds, bestFlatRotation, toBinarySTL, concat, isZip, extractZip, modelAxis } from './mesh.js';
 import { curaSettings, filamentGrams, MATERIALS, QUALITIES, DEFAULT_OPTS } from './slicer-settings.js';
 import { OctoPrint } from './octoprint.js';
-import { makePlug } from './plug.js';
+import { makePlug, haBackup } from './plug.js';
+import * as bio from './bio.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1146,43 +1147,93 @@ document.querySelectorAll('[data-heat]').forEach(b => b.addEventListener('click'
   catch (e) { toast('⚠️ ' + e.message); }
 }));
 // ---- prise commandée ----
-const plug = () => makePlug(cfg, octo);
+// Verrou empreinte (bio.js) : actif par défaut pour Home Assistant. Sans verrou,
+// jeton des réglages ou de la sauvegarde automatique.
+const bioOn = () => cfg.plugType === 'ha' && cfg.haBio !== false;
+const plainHaToken = () => cfg.haToken || haBackup().token || '';
+const plug = () => makePlug(cfg, octo, () => (bioOn() ? bio.token() : plainHaToken()));
 let plugOn = null, plugBusy = false;
+
+// Déverrouille l'accès à HA. APK : jeton lu dans le coffre (empreinte) ; au
+// premier passage, le jeton des réglages (v1.12) ou de la sauvegarde y est rangé
+// et retiré des réglages.
+async function unlockHa() {
+  if (!bioOn() || bio.unlocked()) return;
+  const av = await bio.available();
+  if (!av.ok) throw new Error(av.why + ' — ou désactive le verrou dans ⚙️ Réglages');
+  if (bio.isNativeBio() && !(await bio.hasStoredToken())) {
+    const t = plainHaToken();
+    if (!t) throw new Error('Jeton Home Assistant manquant : saisis-le dans ⚙️ Réglages');
+    await bio.storeToken(t);
+    if (cfg.haToken) { delete cfg.haToken; saveCfg(); loadCfgForm(); }
+    return;
+  }
+  await bio.unlock('Déverrouiller la prise de l\'imprimante', plainHaToken);
+}
+
 function showPlug(on, txt) {
   plugOn = on;
   $('plugState').textContent = txt || (on === true ? '🟢 allumée' : on === false ? '⚫ éteinte' : '—');
   $('plugBtn').textContent = on === true ? '⏻ Éteindre' : '⏻ Allumer';
   $('plugBtn').className = on === true ? 'danger' : 'primary';
 }
+function showLocked() {
+  plugOn = null;
+  $('plugState').textContent = '🔒 verrouillée';
+  $('plugBtn').textContent = '🔓 Déverrouiller';
+  $('plugBtn').className = 'primary';
+}
 async function refreshPlug() {
   const p = plug();
   $('plugCard').hidden = !p;
   if (!p || plugBusy) return;
-  try { showPlug(await p.state()); } catch (e) { showPlug(null, '⚠️ ' + e.message); }
+  if (p.locked) { showLocked(); return; }
+  try {
+    const on = await p.state();
+    if (on === true && p.pending && await p.pending()) showPlug(on, '⏳ refroidissement puis extinction');
+    else showPlug(on);
+  } catch (e) { showPlug(null, '⚠️ ' + e.message); }
 }
 $('plugBtn').addEventListener('click', async () => {
-  const p = plug();
+  let p = plug();
   if (!p || plugBusy) return;
+  if (p.locked) {
+    try { await unlockHa(); } catch (e) { toast('⚠️ ' + e.message, 5000); return; }
+    return refreshPlug();
+  }
   const on = plugOn !== true;
   if (!on) {
-    if (lastPr.active && !confirm('⚠️ Une impression est en cours !\nCouper la prise l\'arrêtera net. Couper quand même ?')) return;
-    if (!lastPr.active && lastPr.tool > 50 && !confirm(`La buse est encore à ${Math.round(lastPr.tool)} °C : mieux vaut attendre qu'elle refroidisse (ventilateur de la tête). Couper quand même ?`)) return;
-    if (!lastPr.active && lastPr.tool <= 50 && !confirm('Éteindre l\'imprimante ?')) return;
+    if (p.safeOff) {
+      if (lastPr.active) { toast('⛔ Impression en cours : extinction refusée. Annule d\'abord l\'impression.', 5000); return; }
+      if (!confirm(lastPr.tool > 50
+        ? `Éteindre l'imprimante ?\nLa buse est à ${Math.round(lastPr.tool)} °C : Home Assistant attend qu'elle passe sous 50 °C, puis coupe la prise.`
+        : 'Éteindre l\'imprimante ?')) return;
+    } else {
+      if (lastPr.active && !confirm('⚠️ Une impression est en cours !\nCouper la prise l\'arrêtera net. Couper quand même ?')) return;
+      if (!lastPr.active && lastPr.tool > 50 && !confirm(`La buse est encore à ${Math.round(lastPr.tool)} °C : mieux vaut attendre qu'elle refroidisse (ventilateur de la tête). Couper quand même ?`)) return;
+      if (!lastPr.active && lastPr.tool <= 50 && !confirm('Éteindre l\'imprimante ?')) return;
+    }
   }
   plugBusy = true;
   $('plugBtn').disabled = true;
-  showPlug(plugOn, on ? '⏳ allumage…' : '⏳ extinction…');
   try {
+    if (bioOn()) {
+      await bio.verify(on ? 'Allumer l\'imprimante 3D' : 'Éteindre l\'imprimante 3D');
+      p = plug();
+      if (p.locked) throw new Error('Accès Home Assistant reverrouillé, réessaie');
+    }
+    showPlug(plugOn, on ? '⏳ allumage…' : '⏳ extinction…');
     await p.set(on);
-    toast(on ? '⏻ Imprimante allumée' : '⏻ Imprimante éteinte');
+    toast(on ? '⏻ Imprimante allumée' : p.safeOff ? '⏻ Extinction demandée à Home Assistant' : '⏻ Imprimante éteinte');
     plugBusy = false;
     await new Promise(r => setTimeout(r, 1500));
     await refreshPlug();
-    // L'imprimante démarre en quelques secondes : OctoPrint s'y connecte ensuite.
+    // Le temps que l'imprimante démarre et que le téléphone OctoPrint la voie en
+    // USB (Home Assistant retente aussi à +45 s).
     if (on && octo().ok) setTimeout(async () => {
       try { await octo().connect(); toast('🔌 Connexion d\'OctoPrint à l\'imprimante…'); } catch (e) { /* OctoPrint injoignable */ }
       setTimeout(() => refreshPrinter(true), 4000);
-    }, 6000);
+    }, 15000);
     else refreshPrinter(true);
   } catch (e) {
     toast('⚠️ ' + e.message, 5000);
@@ -1190,6 +1241,7 @@ $('plugBtn').addEventListener('click', async () => {
     refreshPlug();
   } finally { plugBusy = false; $('plugBtn').disabled = false; }
 });
+document.addEventListener('visibilitychange', () => { if (document.hidden && bioOn()) showLocked(); });
 
 function startPolling() {
   clearInterval(prTimer);
@@ -1205,7 +1257,16 @@ function loadCfgForm() {
   $('cfgTvToken').value = cfg.tvToken; $('cfgBed').value = cfg.bed;
   $('cfgPlugType').value = cfg.plugType || ''; $('cfgPlugEntity').value = cfg.plugEntity || '';
   $('cfgHaUrl').value = cfg.haUrl || ''; $('cfgHaToken').value = cfg.haToken || ''; $('cfgPlugUrl').value = cfg.plugUrl || '';
+  $('cfgPlugOffScript').value = cfg.plugOffScript ?? 'script.imprimante_3d_eteindre';
+  $('cfgHaBio').checked = cfg.haBio !== false;
   showPlugFields();
+  showTokenHint();
+}
+async function showTokenHint() {
+  const inp = $('cfgHaToken');
+  if (bioOn() && bio.isNativeBio() && await bio.hasStoredToken()) {
+    inp.value = ''; inp.placeholder = '🔒 rangé dans le coffre du téléphone (saisir pour remplacer)';
+  } else inp.placeholder = 'celui de la sauvegarde, sinon : Profil → Sécurité → Jetons';
 }
 function showPlugFields() {
   const t = $('cfgPlugType').value;
@@ -1213,12 +1274,64 @@ function showPlugFields() {
   $('cfgPlugTasmota').hidden = t !== 'tasmota';
   $('cfgPlugTest').hidden = !t;
 }
-[['cfgPlugType', 'plugType'], ['cfgPlugEntity', 'plugEntity'], ['cfgHaUrl', 'haUrl'], ['cfgHaToken', 'haToken'], ['cfgPlugUrl', 'plugUrl']].forEach(([id, k]) =>
-  $(id).addEventListener('change', () => { cfg[k] = $(id).value.trim(); saveCfg(); showPlugFields(); $('plugCard').hidden = !plug(); }));
+[['cfgPlugType', 'plugType'], ['cfgPlugEntity', 'plugEntity'], ['cfgHaUrl', 'haUrl'], ['cfgPlugUrl', 'plugUrl'], ['cfgPlugOffScript', 'plugOffScript']].forEach(([id, k]) =>
+  $(id).addEventListener('change', () => { cfg[k] = $(id).value.trim(); saveCfg(); showPlugFields(); refreshPlug(); }));
+// Jeton : avec le verrou dans l'APK, il part dans le coffre (empreinte), jamais
+// dans les réglages (donc ni dans localStorage ni dans la sauvegarde).
+$('cfgHaToken').addEventListener('change', async () => {
+  const t = $('cfgHaToken').value.trim();
+  const m = $('cfgPlugMsg');
+  try {
+    if (bioOn() && bio.isNativeBio()) {
+      if (!t) return;
+      await bio.storeToken(t);
+      delete cfg.haToken; saveCfg();
+      m.textContent = '🔒 Jeton rangé dans le coffre du téléphone';
+    } else {
+      if (bioOn()) await bio.verify('Modifier le jeton Home Assistant');
+      cfg.haToken = t; saveCfg(); bio.lock();
+    }
+  } catch (e) { m.textContent = '⚠️ ' + e.message; }
+  loadCfgForm(); refreshPlug();
+});
+// Verrou : le retirer demande l'empreinte (sauf capteur absent) ; dans l'APK le
+// jeton sort alors du coffre pour revenir dans les réglages, et inversement.
+$('cfgHaBio').addEventListener('change', async () => {
+  const want = $('cfgHaBio').checked;
+  const m = $('cfgPlugMsg');
+  try {
+    if (!want) {
+      if (!confirm('Retirer le verrou empreinte ? N\'importe qui ayant le téléphone déverrouillé pourra alors allumer ou couper l\'imprimante.')) throw new Error('Verrou conservé');
+      const av = await bio.available();
+      let tok = '';
+      if (av.ok) {
+        tok = bio.isNativeBio() && await bio.hasStoredToken()
+          ? await bio.unlock('Retirer le verrou empreinte', plainHaToken)
+          : (await bio.verify('Retirer le verrou empreinte'), '');
+      }
+      if (bio.isNativeBio()) { await bio.storeToken(''); if (tok) cfg.haToken = tok; }
+      cfg.haBio = false; bio.lock();
+      m.textContent = '🔓 Verrou retiré' + (bio.isNativeBio() && !tok ? ' — ressaisis le jeton' : '');
+    } else {
+      cfg.haBio = true;
+      if (bio.isNativeBio()) {
+        const t = plainHaToken();
+        if (t) await bio.storeToken(t);
+        delete cfg.haToken;
+      }
+      m.textContent = '🔒 Verrou empreinte activé';
+    }
+    saveCfg();
+  } catch (e) { m.textContent = '⚠️ ' + e.message; }
+  loadCfgForm(); refreshPlug();
+});
 $('cfgPlugTest').addEventListener('click', async () => {
   const m = $('cfgPlugMsg');
+  if (plug() && plug().locked) {
+    try { await unlockHa(); } catch (e) { m.textContent = '⚠️ ' + e.message; return; }
+  }
   const p = plug();
-  if (!p) {
+  if (!p || p.locked) {
     m.textContent = '⚠️ ' + ({ ha: 'Entité, adresse ou jeton Home Assistant manquant.', psu: 'OctoPrint (adresse + clé) doit être réglé.', tasmota: 'Adresse de la prise manquante.' }[cfg.plugType] || 'Choisis une commande.');
     return;
   }

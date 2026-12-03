@@ -146,6 +146,9 @@
         <label class="fld">Entité<input id="cfgPlugEntity" type="text" autocomplete="off" placeholder="switch.prise_imprimante" /></label>
         <label class="fld">Adresse Home Assistant<input id="cfgHaUrl" type="url" placeholder="celle de la sauvegarde, ou http://homeassistant.local:8123" /></label>
         <label class="fld">Jeton longue durée<input id="cfgHaToken" type="password" autocomplete="off" placeholder="celui de la sauvegarde, sinon : Profil → Sécurité → Jetons" /></label>
+        <label class="fld">Script d'extinction sécurisée<input id="cfgPlugOffScript" type="text" autocomplete="off" placeholder="vide = coupure directe" /></label>
+        <label class="chk"><input type="checkbox" id="cfgHaBio" checked /> 🔒 Empreinte digitale pour accéder à Home Assistant</label>
+        <p class="small muted">Avec le verrou, l'appli demande ton empreinte pour déverrouiller la prise et à chaque allumage / extinction. Dans l'APK, le jeton est rangé dans le coffre chiffré du téléphone. Le script HA refuse de couper pendant une impression et attend que la buse refroidisse.</p>
       </div>
       <div id="cfgPlugTasmota" hidden>
         <label class="fld">Adresse de la prise<input id="cfgPlugUrl" type="url" placeholder="http://192.168.1.50" /></label>
@@ -310,7 +313,7 @@
   <script src="vendor/jszip.min.js"></script>
   <script>
     window.UPDATE_REPO = 'laurentsar/imprim-3d';
-    window.APP_VERSION = '1.12';
+    window.APP_VERSION = '1.13';
   </script>
   <script type="module" src="app.js"></script>
   <script src="update-check.js"></script>

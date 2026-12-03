@@ -89,16 +89,34 @@ lancer). En APK, fetch passe par CapacitorHttp : HTTP en clair autorisé
 ## Prise de l'imprimante
 ⚙️ Réglages → 🔌 Prise de l'imprimante (`www/plug.js`), puis bouton **⏻** en tête
 de 🖨️ Imprimante (visible même si l'imprimante est éteinte) :
-- **Home Assistant** : entité `switch.…` (ou `light.…` / `input_boolean.…`),
-  services `turn_on` / `turn_off`. Adresse et jeton repris de la sauvegarde
-  Home Assistant s'ils ne sont pas saisis.
+- **Home Assistant** : entité `switch.…` (ou `light.…` / `input_boolean.…`).
+  Allumage `turn_on` ; extinction par le script HA **`script.imprimante_3d_eteindre`**
+  (réglable, vide = `turn_off` direct) : refuse pendant une impression, attend
+  buse < 50 °C, revérifie, coupe, notifie Telegram (package `octoprint.yaml` de
+  la config HA, avec l'extinction auto 10 min après une impression ou 1 h
+  allumée sans impression).
 - **OctoPrint — PSU Control** : `POST /api/plugin/psucontrol` (`getPSUState`,
   `turnPSUOn`, `turnPSUOff`).
 - **Tasmota** : `GET /cm?cmnd=Power On|Off`.
 
-Après l'allumage, OctoPrint est connecté à l'imprimante (~6 s plus tard).
-Extinction : confirmation, avertissement fort si une impression est en cours ou
-si la buse dépasse 50 °C.
+### Verrou empreinte (Home Assistant, `www/bio.js`)
+Actif par défaut. Empreinte pour déverrouiller la prise (oubli après 5 min ou
+dès que l'appli passe en arrière-plan) et à chaque allumage / extinction
+(sauf dans les 30 s qui suivent le déverrouillage).
+- **APK** : `@capgo/capacitor-native-biometric`, jeton rangé dans le Keystore
+  Android (`AccessControl.BIOMETRY_ANY`, empreinte à chaque lecture) ; retiré
+  des réglages, donc absent de localStorage et de la sauvegarde. Au premier
+  déverrouillage, le jeton des réglages (v1.12) ou de la sauvegarde y est copié.
+- **PWA** : WebAuthn (authentificateur du téléphone, `userVerification:
+  required`, bit UV contrôlé). Verrou local seulement : le jeton reste dans le
+  stockage du navigateur.
+- Retirer le verrou demande l'empreinte (sauf capteur absent).
+- Limite : le jeton de la **sauvegarde automatique** (`imprim-3d.ha`) reste en
+  clair, la sauvegarde en a besoin sans interaction. Pour un vrai cloisonnement,
+  saisir dans 🔌 Prise un jeton distinct de celui de la sauvegarde.
+
+Après l'allumage, OctoPrint est connecté à l'imprimante (~15 s plus tard ;
+Home Assistant retente à +45 s).
 
 ## Build
 APK construit et publié par GitHub Actions à chaque push sur `master`
