@@ -64,17 +64,36 @@ const prItem = p => ({
   author: p.user?.publicUsername || '', likes: p.likesCount, downloads: p.downloadCount,
 });
 
+// Catégories Printables : 14 principales (libellés traduits) + sous-catégories.
+const PR_CAT_FR = {
+  1: '🖨️ Imprimantes 3D', 13: '🎨 Art & design', 76: '🎭 Costumes & accessoires', 17: '👗 Mode',
+  21: '🎁 Gadgets', 87: '🩺 Santé', 48: '🛠️ Loisirs & bricolage', 3: '🏠 Maison', 90: '📚 Apprentissage',
+  65: '🎄 Saisonnier', 9: '⚽ Sport & plein air', 101: '🐉 Figurines (jeux de plateau)', 30: '🧸 Jouets & jeux', 58: '🌍 Monde & scans',
+};
 export const printables = {
   label: 'Printables',
   modes: [['-likes_count', '❤️ Populaires'], ['-first_publish', '🆕 Nouveautés'], ['-download_count', '⬇️ Téléchargés'], ['-makes_count', '🖨️ Imprimés']],
-  async list({ mode = '-likes_count', query = '', page = null }) {
+  // [{ id, label, group }] : group = catégorie principale (optgroup).
+  async cats() {
+    const d = await gql('{ categories { id name path { id } } }');
+    const all = d.categories || [];
+    const top = all.filter(c => c.path.length === 1);
+    const out = [];
+    for (const t of top) {
+      const g = PR_CAT_FR[t.id] || t.name;
+      out.push({ id: t.id, label: 'Tout « ' + g.replace(/^\S+\s/, '') + ' »', group: g });
+      all.filter(c => c.path.length === 2 && c.path[0].id === t.id).forEach(c => out.push({ id: c.id, label: c.name, group: g }));
+    }
+    return out;
+  },
+  async list({ mode = '-likes_count', query = '', page = null, cat = null }) {
     if (query) {
       const off = page || 0;
       const d = await gql(`query($q:String!,$o:Int){ searchPrints2(query:$q, limit:20, offset:$o) { totalCount items { ${PR_ITEM} } } }`, { q: query, o: off });
       const items = d.searchPrints2.items.filter(prFree).map(prItem);
       return { items, next: off + 20 < d.searchPrints2.totalCount ? off + 20 : null };
     }
-    const d = await gql(`query($ord:String,$c:String){ morePrints(ordering:$ord, limit:20, cursor:$c) { cursor items { ${PR_ITEM} } } }`, { ord: mode, c: page });
+    const d = await gql(`query($ord:String,$c:String,$cat:ID){ morePrints(ordering:$ord, limit:20, cursor:$c, categoryId:$cat) { cursor items { ${PR_ITEM} } } }`, { ord: mode, c: page, cat: cat || null });
     return { items: d.morePrints.items.filter(prFree).map(prItem), next: d.morePrints.cursor || null };
   },
   async detail(id) {
@@ -115,8 +134,22 @@ const tvItem = t => ({
 export const thingiverse = {
   label: 'Thingiverse',
   modes: [['popular', '🔥 Populaires'], ['newest', '🆕 Nouveautés'], ['makes', '🖨️ Imprimés']],
-  async list({ mode = 'popular', query = '', page = null, token }) {
+  // Catégories de l'API (GET /categories) ; une catégorie liste ses objets
+  // (GET /categories/{slug}/things), sans tri.
+  async cats({ token } = {}) {
+    if (!token) return [];
+    const d = await getJSON(`${TV_API}/categories`, { headers: tvHeaders(token) });
+    return (Array.isArray(d) ? d : []).map(c => ({
+      id: c.slug || String(c.url || '').split('/').filter(Boolean).pop(), label: c.name,
+    })).filter(c => c.id);
+  },
+  async list({ mode = 'popular', query = '', page = null, token, cat = null }) {
     const p = page || 1;
+    if (cat && !query) {
+      const d = await getJSON(`${TV_API}/categories/${encodeURIComponent(cat)}/things?per_page=20&page=${p}`, { headers: tvHeaders(token) });
+      const hits = Array.isArray(d) ? d : (d.hits || []);
+      return { items: hits.map(tvItem), next: hits.length === 20 ? p + 1 : null };
+    }
     const q = encodeURIComponent(query || '');
     const sort = query ? 'relevant' : mode;
     const d = await getJSON(`${TV_API}/search/${q}?type=things&per_page=20&page=${p}&sort=${sort}`, { headers: tvHeaders(token) });
@@ -189,11 +222,24 @@ const thFree = m => !(m.plans && m.plans.length) && !m.marketplaceInfo && !(m.ma
 const thPrintable = m => !m.fileTypes || m.fileTypes.some(t => /^(stl|3mf|obj)$/i.test(t));
 export const thangs = {
   label: 'Thangs',
-  // Pas de liste « populaires » publique : les modes sont des recherches par thème.
+  // Pas de liste « populaires » publique : les modes et catégories sont des
+  // recherches par thème (mots-clés anglais, mieux indexés).
   modes: [['organizer', '📦 Rangement'], ['gadget', '🎁 Gadgets'], ['toy', '🧸 Jouets'], ['tool', '🔧 Outils'], ['vase', '🏺 Déco'], ['cosplay', '🎭 Cosplay']],
-  async list({ mode = 'organizer', query = '', page = null }) {
+  async cats() {
+    return [
+      ['kitchen', '🍳 Cuisine'], ['bathroom', '🛁 Salle de bain'], ['garden', '🌱 Jardin'], ['planter', '🪴 Pots & jardinières'],
+      ['wall mount', '🧷 Supports muraux'], ['hook', '🪝 Crochets'], ['cable management', '🔌 Câbles'], ['phone stand', '📱 Supports téléphone'],
+      ['headphone stand', '🎧 Supports casque'], ['desk organizer', '🗂️ Bureau'], ['lamp', '💡 Lampes'], ['spare part', '🔩 Pièces détachées'],
+      ['raspberry pi case', '🍓 Raspberry Pi'], ['drone', '🚁 Drones'], ['rc car', '🏎️ Voitures RC'], ['miniature', '🐉 Figurines'],
+      ['board game', '🎲 Jeux de société'], ['puzzle', '🧩 Casse-têtes'], ['fidget', '🌀 Fidgets'], ['articulated', '🦎 Articulés'],
+      ['christmas', '🎄 Noël'], ['halloween', '🎃 Halloween'], ['keychain', '🔑 Porte-clés'], ['jewelry', '💍 Bijoux'],
+      ['bike', '🚲 Vélo'], ['car accessory', '🚗 Auto'], ['camping', '🏕️ Camping'], ['fishing', '🎣 Pêche'],
+      ['pet', '🐾 Animaux'], ['medical', '🩺 Santé'], ['education', '📚 Éducation'], ['3d printer upgrade', '🖨️ Améliorations imprimante'],
+    ].map(([id, label]) => ({ id, label }));
+  },
+  async list({ mode = 'organizer', query = '', page = null, cat = null }) {
     const p = page || 0;
-    const q = query || mode;
+    const q = query || cat || mode;
     const d = await getJSON(`${TH_API}/v3/search-by-text?searchTerm=${encodeURIComponent(q)}&page=${p}&pageSize=24`);
     const r = d.results || [];
     return {

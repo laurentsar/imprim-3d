@@ -642,8 +642,8 @@ SOURCES.all = allSources(() => cfg.tvToken);
 // Dernière recherche (site, tri, mots) reprise au lancement de l'appli.
 const last = cfg.browse || {};
 const lastSrc = SOURCES[last.src] ? last.src : 'all';
-const browse = { src: lastSrc, mode: SOURCES[lastSrc].modes.some(m => m[0] === last.mode) ? last.mode : null, query: last.query || '', next: null, loading: false };
-const saveBrowse = () => { cfg.browse = { src: browse.src, mode: browse.mode, query: browse.query }; saveCfg(); };
+const browse = { src: lastSrc, mode: SOURCES[lastSrc].modes.some(m => m[0] === last.mode) ? last.mode : null, cat: last.cat || null, query: last.query || '', next: null, loading: false };
+const saveBrowse = () => { cfg.browse = { src: browse.src, mode: browse.mode, cat: browse.cat, query: browse.query }; saveCfg(); };
 $('searchInput').value = browse.query;
 $('srcSeg').querySelectorAll('button').forEach(x => x.classList.toggle('on', x.dataset.src === browse.src));
 $('srcSeg').addEventListener('click', e => {
@@ -651,6 +651,7 @@ $('srcSeg').addEventListener('click', e => {
   if (!b) return;
   browse.src = b.dataset.src;
   browse.mode = null;
+  browse.cat = null;
   $('srcSeg').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
   loadList(true);
 });
@@ -662,6 +663,34 @@ $('modeChips').addEventListener('click', e => {
   $('searchInput').value = '';
   loadList(true);
 });
+// ---- catégories ----
+// Chargées une fois par site (Printables : catégories du site ; Thingiverse :
+// API avec jeton ; Thangs : thèmes). Une catégorie s'applique hors recherche.
+const catCache = {};
+async function renderCats() {
+  const S = SOURCES[browse.src], sel = $('catSel');
+  if (!S.cats) { sel.hidden = true; return; }
+  let cats = catCache[browse.src];
+  if (!cats) {
+    try { cats = await S.cats({ token: cfg.tvToken }); } catch (e) { cats = []; }
+    if (cats.length) catCache[browse.src] = cats;
+  }
+  if (!cats.length) { sel.hidden = true; return; }
+  const opt = c => `<option value="${esc(c.id)}"${String(c.id) === String(browse.cat) ? ' selected' : ''}>${esc(c.label)}</option>`;
+  const groups = [...new Set(cats.map(c => c.group).filter(Boolean))];
+  sel.innerHTML = `<option value="">🗂️ Toutes les catégories</option>` + (groups.length
+    ? groups.map(g => `<optgroup label="${esc(g)}">${cats.filter(c => c.group === g).map(opt).join('')}</optgroup>`).join('')
+    : cats.map(opt).join(''));
+  sel.disabled = !!browse.query;
+  sel.hidden = false;
+}
+$('catSel').addEventListener('change', () => {
+  browse.cat = $('catSel').value || null;
+  browse.query = '';
+  $('searchInput').value = '';
+  loadList(true);
+});
+
 $('searchForm').addEventListener('submit', e => {
   e.preventDefault();
   const v = $('searchInput').value.trim();
@@ -721,10 +750,12 @@ function renderModes() {
   const S = SOURCES[browse.src];
   if (!browse.mode) browse.mode = S.modes[0][0];
   $('modeChips').innerHTML = S.modes.map(([k, l]) => `<button data-mode="${k}" class="${!browse.query && k === browse.mode ? 'on' : ''}">${l}</button>`).join('');
+  renderCats();
   const note = $('srcNote');
   if (browse.src === 'thingiverse' && !cfg.tvToken) {
     note.hidden = false;
-    note.innerHTML = 'Thingiverse demande un jeton gratuit : ⚙️ Réglages → Thingiverse.';
+    note.innerHTML = 'Thingiverse : jeton gratuit à saisir dans ⚙️ Réglages, ou passe par le site :<br><button class="ghost" id="tvSite">🌐 Chercher sur Thingiverse</button>';
+    $('tvSite').onclick = openThingiverse;
   } else if (browse.src === 'makerworld' || browse.src === 'thangs') {
     note.hidden = false;
     note.textContent = `${SOURCES[browse.src].label} : parcourir sans compte, modèles gratuits uniquement. Le téléchargement exige un compte : la fiche explique comment récupérer le fichier.`;
@@ -753,7 +784,8 @@ async function loadList(reset) {
   ph.textContent = '⏳ Chargement…';
   $('grid').after(ph);
   try {
-    const r = await S.list({ mode: browse.mode, query: browse.query, page: browse.next, token: cfg.tvToken });
+    if (browse.src === 'thingiverse' && !cfg.tvToken) { browse.next = null; return; }
+    const r = await S.list({ mode: browse.mode, query: browse.query, cat: browse.query ? null : browse.cat, page: browse.next, token: cfg.tvToken });
     if (browse.pending) return;                     // recherche changée entre-temps : résultat périmé
     browse.next = r.next;
     const seen = new Set([...$('grid').children].map(c => c.dataset.src + c.dataset.id));
@@ -764,8 +796,10 @@ async function loadList(reset) {
     if (!$('grid').children.length) { $('gridEmpty').hidden = false; $('gridEmpty').textContent = 'Aucun résultat.'; }
   } catch (e) {
     $('gridEmpty').hidden = false;
-    $('gridEmpty').innerHTML = `⚠️ ${esc(e.message)}<br><button class="ghost" id="retryBtn">🔄 Réessayer</button>`;
+    $('gridEmpty').innerHTML = `⚠️ ${esc(e.message)}<br><button class="ghost" id="retryBtn">🔄 Réessayer</button>`
+      + (browse.src === 'thingiverse' ? ' <button class="ghost" id="tvSite2">🌐 Chercher sur Thingiverse</button>' : '');
     $('retryBtn').onclick = () => loadList(!$('grid').children.length);
+    if ($('tvSite2')) $('tvSite2').onclick = openThingiverse;
   } finally {
     ph.remove();
     browse.loading = false;
@@ -873,6 +907,13 @@ $('dFiles').addEventListener('click', async e => {
   }
 });
 
+// Thingiverse par le site (API souvent bloquée par Cloudflare) : le fichier
+// téléchargé revient par « Partager → Imprim 3D » ou 📂 Importer.
+function openThingiverse() {
+  const q = browse.query || '';
+  openExternal(q ? `https://www.thingiverse.com/search?q=${encodeURIComponent(q)}&type=things&sort=relevant` : 'https://www.thingiverse.com/');
+  toast('Télécharge le fichier sur Thingiverse, puis Partager → Imprim 3D', 6000);
+}
 async function openExternal(url) {
   const B = Cap && Cap.Plugins && Cap.Plugins.Browser;
   if (B) { try { await B.open({ url }); return; } catch (e) { /* repli */ } }

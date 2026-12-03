@@ -46,6 +46,7 @@
     </form>
     <div class="chips recent" id="recentChips" hidden></div>
     <div class="chips" id="modeChips"></div>
+    <select id="catSel" class="cat-sel" hidden aria-label="Catégorie"></select>
     <div id="srcNote" class="note" hidden></div>
     <div id="grid" class="grid"></div>
     <button id="moreBtn" class="ghost wide" hidden>Charger plus</button>
@@ -169,6 +170,7 @@
       <h3>🧩 Thingiverse</h3>
       <label class="fld">Jeton d'application<input id="cfgTvToken" type="password" autocomplete="off" placeholder="App Token" /></label>
       <p class="small muted">Thingiverse exige un jeton gratuit : sur thingiverse.com (connecté) → <b>Developers</b> → <b>Create an App</b> (type « Desktop / Web App ») → copie l'<b>App Token</b> ici. Il reste sur ce téléphone.</p>
+      <p class="small muted">⚠️ Fin 2026, l'API de Thingiverse est souvent bloquée par sa protection anti-robot (Cloudflare), jeton ou pas. Dans ce cas, le bouton « 🌐 Chercher sur Thingiverse » ouvre le site : télécharge le fichier, puis <b>Partager → Imprim 3D</b>.</p>
     </div>
     <div class="card">
       <h3>✂️ Tranchage</h3>
@@ -361,7 +363,7 @@
   <script src="vendor/jszip.min.js"></script>
   <script>
     window.UPDATE_REPO = 'laurentsar/imprim-3d';
-    window.APP_VERSION = '1.18';
+    window.APP_VERSION = '1.19';
   </script>
   <script type="module" src="app.js"></script>
   <script src="update-check.js"></script>

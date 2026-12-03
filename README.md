@@ -96,6 +96,17 @@ collée à la main. Envoi `POST /api/files/local` (multipart, `print=true` pour
 lancer). En APK, fetch passe par CapacitorHttp : HTTP en clair autorisé
 (`network_security_config.xml`), pas de CORS.
 
+## Catégories
+Sélecteur « 🗂️ catégorie » sous les tris (hors recherche) :
+- **Printables** : catégories du site (`categories` GraphQL, 14 principales traduites + sous-catégories,
+  filtre `morePrints(categoryId)`).
+- **Thingiverse** : catégories de l'API (`/categories`, `/categories/{slug}/things`, jeton).
+- **Thangs** : 32 thèmes (recherches par mots-clés).
+- MakerWorld : pas de catégories lisibles (site derrière Cloudflare).
+
+**Thingiverse** : fin 2026, `api.thingiverse.com` répond souvent par la page anti-robot Cloudflare,
+jeton ou pas → bouton « 🌐 Chercher sur Thingiverse » (site), fichier récupéré par Partager → Imprim 3D.
+
 ## Échelle, rotation, mise sur le plateau
 Curseur (1 % → maximum du plateau) et **champ libre en %** (ex. 500 %) ; cotes
 X/Y/Z en mm. **Rotation sur le plateau** (axe vertical) : curseur ±180°, angle
