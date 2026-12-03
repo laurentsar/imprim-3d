@@ -230,3 +230,7 @@ button.ghost { background: transparent; }
 .scale-free { align-items: center; gap: 8px; margin: -2px 0 6px; }
 .dims-pct { display: flex; align-items: center; gap: 6px; font-size: 14px; }
 .dims-pct input { width: 96px; }
+.viewer-wrap { position: relative; }
+.viewer-full { position: absolute; top: 8px; right: 8px; width: 40px; height: 40px; padding: 0; font-size: 20px;
+  display: flex; align-items: center; justify-content: center; border-radius: 10px;
+  background: rgba(11, 18, 32, .75); border: 1px solid rgba(255, 255, 255, .18); color: #fff; }
