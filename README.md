@@ -114,8 +114,9 @@ défaut** ; leur titre résume les valeurs (angles, %, cotes).
 qui tient ; l'aperçu, le plein écran et le tranchage prennent toutes les copies (G-code `_xN`).
 **🔄 Rotation auto des copies** (case, active par défaut) : si l'orientation actuelle ne loge pas
 le nombre demandé, la pièce est tournée sur le plateau (angles 0-175°, pas de 5°) vers le plus petit
-angle qui le permet ; « max » vise la meilleure orientation. Grille uniforme (toutes les copies
-dans le même sens).
+angle qui le permet ; « max » vise la meilleure orientation. **Placement mixte** : au-delà de la
+grille uniforme, k rangées (ou colonnes) dans le sens normal + la bande restante en copies tournées
+de 90° (toutes les découpes essayées) ; ex. 70×40 mm : 8 → 10 copies, 40×30 mm : 24 → 28.
 Curseur (1 % → maximum du plateau) et **champ libre en %** (ex. 500 %) ; cotes
 X/Y/Z en mm. **Rotation sur le plateau** (axe vertical) : curseur ±180°, angle
 libre, ↺/↻ 15°, en plus des ↻ 90° X/Y/Z et de « À plat ».

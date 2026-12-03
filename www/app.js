@@ -1166,34 +1166,72 @@ function setScale(next) { A.scale = next; updateMesh(); }
 // Copies : n exemplaires de la pièce en grille sur le plateau, 5 mm d'écart
 // (jupe autour de l'ensemble). Le nombre est plafonné à ce qui tient.
 const COPY_GAP = 5;
+const fitN = (L, a) => (a > L ? 0 : Math.floor((L + COPY_GAP) / (a + COPY_GAP)));
+// Placement mixte : k rangées (ou colonnes) dans le sens normal (w × h), puis la
+// bande restante remplie de copies tournées de 90° (h × w). Toutes les valeurs
+// de k et les deux sens de découpe sont essayés ; k = 0 / k = max = grilles pures.
+// → { n, slots: [{ x, y, r90 }] } (centres, repère du plateau, ensemble à recentrer)
+function mixedLayout(w, h, mixed = true) {
+  const W = cfg.bed - 4, g = COPY_GAP;
+  let best = { n: 0, slots: [] };
+  const consider = slots => { if (slots.length > best.n) best = { n: slots.length, slots }; };
+  const grid = (cols, rows, cw, ch, x0, y0, r90) => {
+    const out = [];
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) out.push({ x: x0 + c * (cw + g) + cw / 2, y: y0 + r * (ch + g) + ch / 2, r90 });
+    return out;
+  };
+  // uniforme (référence)
+  consider(grid(fitN(W, w), fitN(W, h), w, h, 0, 0, false));
+  if (!mixed) return best;
+  consider(grid(fitN(W, h), fitN(W, w), h, w, 0, 0, true));
+  // découpe en rangées : k rangées normales en haut, tournées dessous
+  for (let k = 1; k < fitN(W, h); k++) {
+    const used = k * (h + g), R = W - used;
+    consider([...grid(fitN(W, w), k, w, h, 0, 0, false), ...grid(fitN(W, h), fitN(R, w), h, w, 0, used, true)]);
+  }
+  // découpe en colonnes : k colonnes normales à gauche, tournées à droite
+  for (let k = 1; k < fitN(W, w); k++) {
+    const used = k * (w + g), R = W - used;
+    consider([...grid(k, fitN(W, h), w, h, 0, 0, false), ...grid(fitN(R, h), fitN(W, w), h, w, used, 0, true)]);
+  }
+  return best;
+}
+const copiesAt = (w, h) => mixedLayout(w, h, cfg.copyAutoRot !== false).n;
+// Copies : n exemplaires sur le plateau, 5 mm d'écart (jupe autour de
+// l'ensemble). Grille uniforme compacte si elle suffit, sinon placement mixte.
 function layoutCopies(tris, n) {
-  const b = bounds(tris), [x, y] = b.size, W = cfg.bed - 4;
-  const maxCols = Math.max(1, Math.floor((W + COPY_GAP) / (x + COPY_GAP)));
-  const maxRows = Math.max(1, Math.floor((W + COPY_GAP) / (y + COPY_GAP)));
-  const max = maxCols * maxRows;
+  const [w, h] = bounds(tris).size;
+  const uni = mixedLayout(w, h, false), mix = mixedLayout(w, h, cfg.copyAutoRot !== false);
+  const max = Math.max(1, mix.n);
   n = Math.max(1, Math.min(n, max));
   if (n === 1) return { tris, n, max };
-  let cols = Math.min(maxCols, Math.ceil(Math.sqrt(n)));
-  let rows = Math.ceil(n / cols);
-  if (rows > maxRows) { cols = maxCols; rows = Math.ceil(n / cols); }
-  const parts = [];
-  for (let i = 0; i < n; i++) {
-    const c = i % cols, r = Math.floor(i / cols);
-    const dx = (c - (cols - 1) / 2) * (x + COPY_GAP), dy = ((rows - 1) / 2 - r) * (y + COPY_GAP);
+  let slots;
+  if (n <= uni.n) {
+    // grille compacte et centrée : ~carrée, dans les limites de la grille pleine
+    const maxCols = fitN(cfg.bed - 4, w), maxRows = fitN(cfg.bed - 4, h);
+    let cols = Math.min(maxCols, Math.ceil(Math.sqrt(n))), rows = Math.ceil(n / cols);
+    if (rows > maxRows) { cols = maxCols; rows = Math.ceil(n / cols); }
+    slots = [];
+    for (let i = 0; i < n; i++) slots.push({ x: (i % cols) * (w + COPY_GAP), y: -Math.floor(i / cols) * (h + COPY_GAP), r90: false });
+  } else slots = mix.slots.slice(0, n);
+  const parts = slots.map(({ x, y, r90 }) => {
     const o = new Float32Array(tris.length);
-    for (let k = 0; k < tris.length; k += 3) { o[k] = tris[k] + dx; o[k + 1] = tris[k + 1] + dy; o[k + 2] = tris[k + 2]; }
-    parts.push(o);
-  }
-  return { tris: concat(parts), n, max };
+    for (let k = 0; k < tris.length; k += 3) {
+      const px = tris[k], py = tris[k + 1];
+      // tournée de 90° autour de son centre (la pièce est centrée en 0,0 par prepare)
+      o[k] = (r90 ? -py : px) + x; o[k + 1] = (r90 ? px : py) + y; o[k + 2] = tris[k + 2];
+    }
+    return o;
+  });
+  // recentrage de l'ensemble sur le plateau
+  const all = concat(parts), bb = bounds(all);
+  const cx = (bb.min[0] + bb.max[0]) / 2, cy = (bb.min[1] + bb.max[1]) / 2;
+  for (let k = 0; k < all.length; k += 3) { all[k] -= cx; all[k + 1] -= cy; }
+  return { tris: all, n, max, mixed: slots.some(sl => sl.r90) };
 }
 // Rotation auto des copies : essaie la pièce tournée sur le plateau (0-175°,
 // pas de 5°) et calcule combien d'exemplaires tiennent en grille à chaque angle.
 // Renvoie le plus petit angle qui loge `need` copies, sinon celui qui en loge le plus.
-function copiesAt(w, h) {
-  const W = cfg.bed - 4;
-  return Math.max(1, Math.floor((W + COPY_GAP) / (w + COPY_GAP))) * Math.max(1, Math.floor((W + COPY_GAP) / (h + COPY_GAP)))
-    * (w <= W && h <= W ? 1 : 0);
-}
 function bestCopyAngle(tris, need) {
   // sous-échantillonnage : au plus ~60 000 sommets suffisent pour l'emprise
   const step = Math.max(1, Math.floor(tris.length / 3 / 60000)) * 3;
@@ -1275,6 +1313,8 @@ function updateMesh() {
   const L = layoutCopies(A.tris, A.copies || 1);
   if (L.n < (A.copies || 1)) toast(`🧩 ${L.n} copie${L.n > 1 ? 's' : ''} au plus sur le plateau à cette taille`, 3500);
   A.copies = L.n; A.maxCopies = L.max; A.plate = L.tris;
+  if (L.mixed && !A._mixedShown) { A._mixedShown = true; toast('🧩 Placement mixte : une partie des copies tournée de 90°', 3000); }
+  if (!L.mixed) A._mixedShown = false;
   // « max » vise ce que permet la meilleure orientation (rotation auto)
   A.maxCopiesAny = cfg.copyAutoRot !== false ? Math.max(L.max, maxAny ?? (A.tris ? bestCopyAngle(A.tris, 1e6).max : 1)) : L.max;
   if (A.copies > 1) $('aSize').textContent += ` · 🧩 ×${A.copies}`;
