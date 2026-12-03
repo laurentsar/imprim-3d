@@ -1,9 +1,10 @@
 // Imprim 3D — modèles (Printables / Thingiverse / MakerWorld / liens) → aperçu 3D
 // → tranchage CuraEngine (WASM) profil Ender 3 → envoi OctoPrint.
 import { SOURCES, allSources, parseLink, downloadModel } from './sources.js';
-import { loadModel, prepare, bounds, bestFlatRotation, toBinarySTL, concat, isZip, extractZip } from './mesh.js';
+import { loadModel, prepare, bounds, bestFlatRotation, toBinarySTL, concat, isZip, extractZip, modelAxis } from './mesh.js';
 import { curaSettings, filamentGrams, MATERIALS, QUALITIES, DEFAULT_OPTS } from './slicer-settings.js';
 import { OctoPrint } from './octoprint.js';
+import { makePlug } from './plug.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -817,7 +818,7 @@ $('lMake').addEventListener('click', async () => {
 });
 
 // ---------------- atelier : aperçu + tranchage ----------------
-const A = { name: '', objects: [], sel: -1, rot: [0, 0, 0], scale: 100, tris: null, viewer: null, gcode: null, meta: null };
+const A = { name: '', objects: [], sel: -1, rot: [0, 0, 0], scale: [100, 100, 100], tris: null, viewer: null, gcode: null, meta: null };
 
 async function openAtelier(name, data, model = '', { litho = false, replace = false } = {}) {
   openSheet('atelier', replace);
@@ -825,9 +826,8 @@ async function openAtelier(name, data, model = '', { litho = false, replace = fa
   $('aResult').hidden = true;
   $('aProg').hidden = true;
   $('aSize').textContent = '⏳ Lecture du fichier…';
-  A.name = name; A.model = model; A.gcode = null; A.rot = [0, 0, 0]; A.scale = 100;
-  $('aScale').value = 100;
-  $('aScaleV').textContent = '100 %';
+  A.name = name; A.model = model; A.gcode = null; A.rot = [0, 0, 0]; A.scale = [100, 100, 100];
+  showScale();
   try {
     const { objects } = await loadModel(name, data);
     A.objects = objects;
@@ -864,18 +864,31 @@ function atelierClose() {
 }
 const currentRaw = () => A.sel < 0 ? concat(A.objects.map(o => o.tris)) : A.objects[A.sel].tris;
 
+const MAX_Z = 250;
 function updateMesh() {
   A.tris = prepare(currentRaw(), { rot: A.rot, scale: A.scale });
   const b = bounds(A.tris);
   const [x, y, z] = b.size;
-  const big = x > cfg.bed || y > cfg.bed || z > 250;
-  $('aSize').textContent = `${x.toFixed(1)} × ${y.toFixed(1)} × ${z.toFixed(1)} mm` + (big ? ' — trop grand pour le plateau !' : '');
+  A.size = b.size;
+  const big = x > cfg.bed + 0.05 || y > cfg.bed + 0.05 || z > MAX_Z + 0.05;
+  const pct = A.scale.every(v => Math.abs(v - A.scale[0]) < 1e-6) ? '' : ' · étiré';
+  $('aSize').textContent = `${x.toFixed(1)} × ${y.toFixed(1)} × ${z.toFixed(1)} mm${pct}` + (big ? ' — trop grand pour le plateau !' : '');
   $('aSize').classList.toggle('bad', big);
+  ['aDimX', 'aDimY', 'aDimZ'].forEach((id, k) => { if (document.activeElement !== $(id)) $(id).value = b.size[k].toFixed(1); });
+  showScale();
   $('aSlice').disabled = big;
   A.viewer && A.viewer.show(A.tris, big);
   A.gcode = null;
   $('aResult').hidden = true;
 }
+// Curseur d'échelle : % uniforme ; « — » si la pièce a été étirée sur un axe.
+function showScale() {
+  const [a, b, c] = A.scale;
+  const uni = Math.abs(a - b) < 1e-6 && Math.abs(a - c) < 1e-6;
+  $('aScale').value = Math.round(uni ? a : (a + b + c) / 3);
+  $('aScaleV').textContent = uni ? (Math.round(a * 10) / 10).toLocaleString('fr-FR') + ' %' : `${fmtPct(a)} / ${fmtPct(b)} / ${fmtPct(c)} %`;
+}
+const fmtPct = v => Math.round(v).toString();
 $('aObj').addEventListener('change', () => { A.sel = +$('aObj').value; A.rot = bestFlatRotation(currentRaw()); updateMesh(); });
 document.querySelectorAll('[data-rot]').forEach(b => b.addEventListener('click', () => {
   const k = +b.dataset.rot;
@@ -884,9 +897,31 @@ document.querySelectorAll('[data-rot]').forEach(b => b.addEventListener('click',
   updateMesh();
 }));
 $('aFlat').addEventListener('click', () => { A.rot = bestFlatRotation(currentRaw()); updateMesh(); });
-$('aReset').addEventListener('click', () => { A.rot = [0, 0, 0]; A.scale = 100; $('aScale').value = 100; $('aScaleV').textContent = '100 %'; updateMesh(); });
+$('aReset').addEventListener('click', () => { A.rot = [0, 0, 0]; A.scale = [100, 100, 100]; updateMesh(); });
 $('aScale').addEventListener('input', () => { $('aScaleV').textContent = $('aScale').value + ' %'; });
-$('aScale').addEventListener('change', () => { A.scale = +$('aScale').value; updateMesh(); });
+$('aScale').addEventListener('change', () => { const v = +$('aScale').value; A.scale = [v, v, v]; updateMesh(); });
+// Cotes en mm (axes du plateau) : proportionnel, ou un seul axe si 🔗 décoché.
+['aDimX', 'aDimY', 'aDimZ'].forEach((id, axis) => $(id).addEventListener('change', () => {
+  const v = parseFloat(String($(id).value).replace(',', '.'));
+  const cur = A.size && A.size[axis];
+  if (!A.tris || !cur || !(v > 0)) { updateMesh(); return; }
+  const f = v / cur;
+  if ($('aLock').checked) A.scale = A.scale.map(s => s * f);
+  else { const m = modelAxis(axis, A.rot); A.scale = [...A.scale]; A.scale[m] *= f; }
+  $(id).blur();
+  updateMesh();
+}));
+// Taille max : agrandit / réduit (proportions gardées) pour remplir le volume
+// d'impression, avec 2 mm de marge pour la jupe.
+$('aFit').addEventListener('click', () => {
+  if (!A.tris || !A.size) return;
+  const lim = [cfg.bed - 4, cfg.bed - 4, MAX_Z];
+  const f = Math.min(...A.size.map((d, k) => d > 0 ? lim[k] / d : Infinity));
+  if (!isFinite(f)) return;
+  A.scale = A.scale.map(s => s * f);
+  updateMesh();
+  toast('⤢ Taille max : ' + A.size.map(d => d.toFixed(0)).join(' × ') + ' mm');
+});
 
 // Formulaire de tranchage (mémorise les derniers choix)
 $('sQuality').innerHTML = Object.entries(QUALITIES).map(([k, q]) => `<option value="${k}">${q.label}</option>`).join('');
@@ -1005,7 +1040,9 @@ $('rSave').addEventListener('click', async () => {
 
 // ---------------- imprimante ----------------
 let prTimer = null, prBusy = false, camTimer = null;
+let lastPr = { active: false, tool: 0 };
 async function refreshPrinter(force) {
+  if (curTab === 'printer') refreshPlug();
   const op = octo();
   $('prNotConf').hidden = op.ok;
   if (!op.ok) { setChip('bad', 'Non réglé'); return; }
@@ -1022,6 +1059,7 @@ async function refreshPrinter(force) {
     $('prTool').textContent = fmtT(t.tool0);
     $('prBed').textContent = fmtT(t.bed);
     const active = flags.printing || flags.paused;
+    lastPr = { active: !!active, tool: t.tool0?.actual || 0 };
     $('prJob').hidden = !active;
     if (active) {
       const pct = job?.progress?.completion || 0;
@@ -1107,6 +1145,52 @@ document.querySelectorAll('[data-heat]').forEach(b => b.addEventListener('click'
   try { await octo().preheat(m ? m.nozzle : 0, m ? m.bed : 0); toast(m ? `🔥 Chauffe ${m.nozzle}/${m.bed} °C` : '❄️ Chauffe coupée'); setTimeout(() => refreshPrinter(true), 1500); }
   catch (e) { toast('⚠️ ' + e.message); }
 }));
+// ---- prise commandée ----
+const plug = () => makePlug(cfg, octo);
+let plugOn = null, plugBusy = false;
+function showPlug(on, txt) {
+  plugOn = on;
+  $('plugState').textContent = txt || (on === true ? '🟢 allumée' : on === false ? '⚫ éteinte' : '—');
+  $('plugBtn').textContent = on === true ? '⏻ Éteindre' : '⏻ Allumer';
+  $('plugBtn').className = on === true ? 'danger' : 'primary';
+}
+async function refreshPlug() {
+  const p = plug();
+  $('plugCard').hidden = !p;
+  if (!p || plugBusy) return;
+  try { showPlug(await p.state()); } catch (e) { showPlug(null, '⚠️ ' + e.message); }
+}
+$('plugBtn').addEventListener('click', async () => {
+  const p = plug();
+  if (!p || plugBusy) return;
+  const on = plugOn !== true;
+  if (!on) {
+    if (lastPr.active && !confirm('⚠️ Une impression est en cours !\nCouper la prise l\'arrêtera net. Couper quand même ?')) return;
+    if (!lastPr.active && lastPr.tool > 50 && !confirm(`La buse est encore à ${Math.round(lastPr.tool)} °C : mieux vaut attendre qu'elle refroidisse (ventilateur de la tête). Couper quand même ?`)) return;
+    if (!lastPr.active && lastPr.tool <= 50 && !confirm('Éteindre l\'imprimante ?')) return;
+  }
+  plugBusy = true;
+  $('plugBtn').disabled = true;
+  showPlug(plugOn, on ? '⏳ allumage…' : '⏳ extinction…');
+  try {
+    await p.set(on);
+    toast(on ? '⏻ Imprimante allumée' : '⏻ Imprimante éteinte');
+    plugBusy = false;
+    await new Promise(r => setTimeout(r, 1500));
+    await refreshPlug();
+    // L'imprimante démarre en quelques secondes : OctoPrint s'y connecte ensuite.
+    if (on && octo().ok) setTimeout(async () => {
+      try { await octo().connect(); toast('🔌 Connexion d\'OctoPrint à l\'imprimante…'); } catch (e) { /* OctoPrint injoignable */ }
+      setTimeout(() => refreshPrinter(true), 4000);
+    }, 6000);
+    else refreshPrinter(true);
+  } catch (e) {
+    toast('⚠️ ' + e.message, 5000);
+    plugBusy = false;
+    refreshPlug();
+  } finally { plugBusy = false; $('plugBtn').disabled = false; }
+});
+
 function startPolling() {
   clearInterval(prTimer);
   prTimer = setInterval(() => { if (!document.hidden) refreshPrinter(false); }, 6000);
@@ -1119,7 +1203,31 @@ function startPolling() {
 function loadCfgForm() {
   $('cfgOctoUrl').value = cfg.octoUrl; $('cfgOctoKey').value = cfg.octoKey; $('cfgCam').value = cfg.cam;
   $('cfgTvToken').value = cfg.tvToken; $('cfgBed').value = cfg.bed;
+  $('cfgPlugType').value = cfg.plugType || ''; $('cfgPlugEntity').value = cfg.plugEntity || '';
+  $('cfgHaUrl').value = cfg.haUrl || ''; $('cfgHaToken').value = cfg.haToken || ''; $('cfgPlugUrl').value = cfg.plugUrl || '';
+  showPlugFields();
 }
+function showPlugFields() {
+  const t = $('cfgPlugType').value;
+  $('cfgPlugHa').hidden = t !== 'ha';
+  $('cfgPlugTasmota').hidden = t !== 'tasmota';
+  $('cfgPlugTest').hidden = !t;
+}
+[['cfgPlugType', 'plugType'], ['cfgPlugEntity', 'plugEntity'], ['cfgHaUrl', 'haUrl'], ['cfgHaToken', 'haToken'], ['cfgPlugUrl', 'plugUrl']].forEach(([id, k]) =>
+  $(id).addEventListener('change', () => { cfg[k] = $(id).value.trim(); saveCfg(); showPlugFields(); $('plugCard').hidden = !plug(); }));
+$('cfgPlugTest').addEventListener('click', async () => {
+  const m = $('cfgPlugMsg');
+  const p = plug();
+  if (!p) {
+    m.textContent = '⚠️ ' + ({ ha: 'Entité, adresse ou jeton Home Assistant manquant.', psu: 'OctoPrint (adresse + clé) doit être réglé.', tasmota: 'Adresse de la prise manquante.' }[cfg.plugType] || 'Choisis une commande.');
+    return;
+  }
+  m.textContent = '⏳ Test…';
+  try {
+    const on = await p.state();
+    m.textContent = `✅ ${p.label} : prise ${on === true ? 'allumée' : on === false ? 'éteinte' : 'état inconnu'}`;
+  } catch (e) { m.textContent = '⚠️ ' + e.message; }
+});
 [['cfgOctoUrl', 'octoUrl'], ['cfgOctoKey', 'octoKey'], ['cfgCam', 'cam'], ['cfgTvToken', 'tvToken']].forEach(([id, k]) =>
   $(id).addEventListener('change', () => { cfg[k] = $(id).value.trim(); saveCfg(); if (k.startsWith('octo')) refreshPrinter(true); }));
 $('cfgBed').addEventListener('change', () => { cfg.bed = Math.max(150, Math.min(300, +$('cfgBed').value || 220)); saveCfg(); });

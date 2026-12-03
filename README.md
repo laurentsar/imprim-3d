@@ -57,6 +57,14 @@ CuraEngine compilé en WebAssembly (`cura-wasm` 1.5.2, vendoré dans
 La pièce est centrée en X/Y et posée sur Z=0 avant tranchage (`mesh.prepare`) :
 CuraEngine place l'origine du maillage au centre du plateau.
 
+## Taille du modèle
+Dans l'atelier : curseur d'échelle (10–400 %), **cotes X / Y / Z en mm** (axes du
+plateau, après rotation) et **⤢ Taille max** (remplit le plateau, 2 mm de marge
+par côté, Z ≤ 250). 🔗 *Garder les proportions* coché : une cote change les trois ;
+décoché : seule cette cote change (pièce étirée). L'échelle est gardée par axe du
+modèle (`prepare(tris, { scale: [sx, sy, sz] })`) ; `modelAxis()` retrouve l'axe
+du modèle qui tombe sur l'axe du plateau voulu, donc l'étirement suit les rotations.
+
 ## Lithophane
 📂 Mes fichiers → **🖼️ Lithophane** : photo → aperçu à contre-jour → STL rangé
 dans la collection → atelier réglé pour (fin 0,12 mm, 100 %, bordure ; les
@@ -77,6 +85,20 @@ une clé** (plugin Application Keys, à accepter dans l'interface OctoPrint) ou
 collée à la main. Envoi `POST /api/files/local` (multipart, `print=true` pour
 lancer). En APK, fetch passe par CapacitorHttp : HTTP en clair autorisé
 (`network_security_config.xml`), pas de CORS.
+
+## Prise de l'imprimante
+⚙️ Réglages → 🔌 Prise de l'imprimante (`www/plug.js`), puis bouton **⏻** en tête
+de 🖨️ Imprimante (visible même si l'imprimante est éteinte) :
+- **Home Assistant** : entité `switch.…` (ou `light.…` / `input_boolean.…`),
+  services `turn_on` / `turn_off`. Adresse et jeton repris de la sauvegarde
+  Home Assistant s'ils ne sont pas saisis.
+- **OctoPrint — PSU Control** : `POST /api/plugin/psucontrol` (`getPSUState`,
+  `turnPSUOn`, `turnPSUOff`).
+- **Tasmota** : `GET /cm?cmnd=Power On|Off`.
+
+Après l'allumage, OctoPrint est connecté à l'imprimante (~6 s plus tard).
+Extinction : confirmation, avertissement fort si une impression est en cours ou
+si la buse dépasse 50 °C.
 
 ## Build
 APK construit et publié par GitHub Actions à chaque push sur `master`

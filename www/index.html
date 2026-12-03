@@ -85,6 +85,12 @@
   <section id="tab-printer" class="tab-panel">
     <div id="prAway" class="note" hidden>🌍 Imprimante injoignable. Hors de la maison : active le VPN <b>WireGuard</b> du téléphone, puis 🔄. Aucun port n'est ouvert sur Internet.</div>
     <div id="prNotConf" class="note" hidden>OctoPrint n'est pas configuré : ⚙️ Réglages → OctoPrint.</div>
+    <div class="card plug" id="plugCard" hidden>
+      <div class="row between">
+        <span>🔌 Prise de l'imprimante : <b id="plugState">—</b></span>
+        <button id="plugBtn" class="primary">⏻ Allumer</button>
+      </div>
+    </div>
     <div class="card" id="prCard">
       <div class="row between"><b id="prState">—</b><button id="prRefresh" class="icon-btn">🔄</button></div>
       <div class="temps">
@@ -127,6 +133,25 @@
       </div>
       <p id="cfgOctoMsg" class="small muted"></p>
       <label class="fld">Caméra (image fixe)<input id="cfgCam" type="url" placeholder="http://192.168.1.91:5001/snapshot" /></label>
+    </div>
+    <div class="card">
+      <h3>🔌 Prise de l'imprimante</h3>
+      <label class="fld">Commande<select id="cfgPlugType">
+        <option value="">Aucune</option>
+        <option value="ha">Home Assistant (switch.…)</option>
+        <option value="psu">OctoPrint — plugin PSU Control</option>
+        <option value="tasmota">Prise Tasmota (HTTP)</option>
+      </select></label>
+      <div id="cfgPlugHa" hidden>
+        <label class="fld">Entité<input id="cfgPlugEntity" type="text" autocomplete="off" placeholder="switch.prise_imprimante" /></label>
+        <label class="fld">Adresse Home Assistant<input id="cfgHaUrl" type="url" placeholder="celle de la sauvegarde, ou http://homeassistant.local:8123" /></label>
+        <label class="fld">Jeton longue durée<input id="cfgHaToken" type="password" autocomplete="off" placeholder="celui de la sauvegarde, sinon : Profil → Sécurité → Jetons" /></label>
+      </div>
+      <div id="cfgPlugTasmota" hidden>
+        <label class="fld">Adresse de la prise<input id="cfgPlugUrl" type="url" placeholder="http://192.168.1.50" /></label>
+      </div>
+      <div class="btns"><button id="cfgPlugTest">✅ Tester</button></div>
+      <p id="cfgPlugMsg" class="small muted">Un bouton ⏻ apparaît dans 🖨️ Imprimante. Après l'allumage, OctoPrint se connecte tout seul à l'imprimante.</p>
     </div>
     <div class="card">
       <h3>🧩 Thingiverse</h3>
@@ -185,6 +210,16 @@
         <button id="aReset">↺</button>
       </div>
       <label class="fld">Échelle <b id="aScaleV">100 %</b><input id="aScale" type="range" min="10" max="400" step="5" value="100" /></label>
+      <div class="dims">
+        <label>X<input id="aDimX" type="number" inputmode="decimal" min="0.1" step="0.1" /></label>
+        <label>Y<input id="aDimY" type="number" inputmode="decimal" min="0.1" step="0.1" /></label>
+        <label>Z<input id="aDimZ" type="number" inputmode="decimal" min="0.1" step="0.1" /></label>
+        <span class="dims-u">mm</span>
+      </div>
+      <div class="row between wrap">
+        <label class="chk"><input type="checkbox" id="aLock" checked /> 🔗 Garder les proportions</label>
+        <button id="aFit" type="button" title="Agrandir / réduire au maximum du plateau">⤢ Taille max</button>
+      </div>
 
       <div class="grid2">
         <label class="fld">Qualité<select id="sQuality"></select></label>
@@ -275,7 +310,7 @@
   <script src="vendor/jszip.min.js"></script>
   <script>
     window.UPDATE_REPO = 'laurentsar/imprim-3d';
-    window.APP_VERSION = '1.11';
+    window.APP_VERSION = '1.12';
   </script>
   <script type="module" src="app.js"></script>
   <script src="update-check.js"></script>

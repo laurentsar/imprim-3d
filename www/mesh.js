@@ -214,17 +214,38 @@ export function bounds(tris) {
   return { min: mn, max: mx, size: [mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]] };
 }
 
-// rot = [rx, ry, rz] en degrés (multiples de 90 dans l'UI), scale en %.
+// Rotation d'un point (degrés, ordre X puis Y puis Z), comme dans prepare().
+export function rotateVec([x, y, z], rot) {
+  const r = rot.map(d => d * Math.PI / 180);
+  let t = y * Math.cos(r[0]) - z * Math.sin(r[0]); z = y * Math.sin(r[0]) + z * Math.cos(r[0]); y = t;   // X
+  t = x * Math.cos(r[1]) + z * Math.sin(r[1]); z = -x * Math.sin(r[1]) + z * Math.cos(r[1]); x = t;      // Y
+  t = x * Math.cos(r[2]) - y * Math.sin(r[2]); y = x * Math.sin(r[2]) + y * Math.cos(r[2]); x = t;       // Z
+  return [x, y, z];
+}
+
+// Axe du modèle (0 X, 1 Y, 2 Z) qui se retrouve sur l'axe « axis » du plateau
+// après rotation (rotations par multiples de 90°).
+export function modelAxis(axis, rot) {
+  let best = axis, bv = -1;
+  for (let m = 0; m < 3; m++) {
+    const v = Math.abs(rotateVec([m === 0 ? 1 : 0, m === 1 ? 1 : 0, m === 2 ? 1 : 0], rot)[axis]);
+    if (v > bv) { bv = v; best = m; }
+  }
+  return best;
+}
+
+// rot = [rx, ry, rz] en degrés (multiples de 90 dans l'UI) ; scale en % :
+// un nombre (uniforme) ou [sx, sy, sz] selon les axes du modèle (avant rotation).
 // Résultat : centré en X/Y sur 0, posé sur Z = 0.
 export function prepare(tris, { rot = [0, 0, 0], scale = 100 } = {}) {
-  const s = scale / 100;
+  const s = (Array.isArray(scale) ? scale : [scale, scale, scale]).map(v => v / 100);
   const r = rot.map(d => d * Math.PI / 180);
   const [cx, sx] = [Math.cos(r[0]), Math.sin(r[0])];
   const [cy, sy] = [Math.cos(r[1]), Math.sin(r[1])];
   const [cz, sz] = [Math.cos(r[2]), Math.sin(r[2])];
   const o = new Float32Array(tris.length);
   for (let i = 0; i < tris.length; i += 3) {
-    let x = tris[i] * s, y = tris[i + 1] * s, z = tris[i + 2] * s;
+    let x = tris[i] * s[0], y = tris[i + 1] * s[1], z = tris[i + 2] * s[2];
     let t = y * cx - z * sx; z = y * sx + z * cx; y = t;           // X
     t = x * cy + z * sy; z = -x * sy + z * cy; x = t;              // Y
     t = x * cz - y * sz; y = x * sz + y * cz; x = t;               // Z
