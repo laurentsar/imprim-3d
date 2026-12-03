@@ -227,3 +227,6 @@ button.ghost { background: transparent; }
 .selbar span { flex: 1; font-size: 14px; min-width: 0; }
 .selbar button { flex: none; padding: 7px 10px; }
 .selbar button:disabled { opacity: .45; }
+.scale-free { align-items: center; gap: 8px; margin: -2px 0 6px; }
+.dims-pct { display: flex; align-items: center; gap: 6px; font-size: 14px; }
+.dims-pct input { width: 96px; }

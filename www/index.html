@@ -119,6 +119,8 @@
         <button data-heat="PETG">🔥 PETG</button>
         <button data-heat="off">❄️ Refroidir</button>
       </div>
+      <div class="btns"><button id="prLevel">🧭 Niveler le plateau</button></div>
+      <p id="levelInfo" class="small muted"></p>
     </div>
     <div class="card" id="camCard" hidden>
       <img id="camImg" alt="Caméra de l'imprimante" />
@@ -172,6 +174,22 @@
       <h3>✂️ Tranchage</h3>
       <p class="small muted">Profil Creality Ender 3 (plateau 220 × 220, buse 0,4, filament 1,75). Les derniers réglages utilisés dans l'atelier sont repris par défaut.</p>
       <label class="fld">Taille du plateau (mm)<input id="cfgBed" type="number" min="150" max="300" step="5" /></label>
+    </div>
+    <div class="card">
+      <h3>🧭 Nivellement du plateau</h3>
+      <p class="small muted">Sonde BLTouch, maillage 5×5. À chaque impression, le maillage enregistré est rechargé (M420 S1, correction fondue sur 10 mm). Un maillage complet (G29 + M500, plateau chaud) est refait automatiquement :</p>
+      <label class="fld">Maillage complet<select id="cfgLevelMode">
+        <option value="auto">Régulièrement (recommandé)</option>
+        <option value="always">Avant chaque impression (+2 min)</option>
+        <option value="never">Jamais (maillage enregistré seulement)</option>
+      </select></label>
+      <div id="cfgLevelAuto" class="dims">
+        <label>Tous les<input id="cfgLevelDays" type="number" min="1" max="365" step="1" /></label><span class="dims-u">jours</span>
+        <label>ou<input id="cfgLevelPrints" type="number" min="1" max="365" step="1" /></label><span class="dims-u">impressions</span>
+      </div>
+      <div class="btns"><button id="cfgLevelReset">🔄 Refaire au prochain lancement</button></div>
+      <p id="cfgLevelInfo" class="small muted"></p>
+      <p class="small muted">⚠️ Le maillage ne remplace pas le réglage de l'offset Z (assistant d'offset Z de l'imprimante, puis M500) : à faire une fois, et après tout changement de buse ou de sonde.</p>
     </div>
     <div class="card" id="backup-panel"></div>
     <div class="card">
@@ -233,7 +251,11 @@
         <button id="aFlat" title="Poser la plus grande face sur le plateau">⬇️ À plat</button>
         <button id="aReset">↺</button>
       </div>
-      <label class="fld">Échelle <b id="aScaleV">100 %</b><input id="aScale" type="range" min="10" max="400" step="5" value="100" /></label>
+      <label class="fld">Échelle <b id="aScaleV">100 %</b><input id="aScale" type="range" min="1" max="400" step="1" value="100" /></label>
+      <div class="row between wrap scale-free">
+        <label class="dims-pct">Échelle libre<input id="aScaleN" type="number" inputmode="decimal" min="1" step="any" value="100" /><span>%</span></label>
+        <span class="small muted" id="aScaleMax"></span>
+      </div>
       <div class="dims">
         <label>X<input id="aDimX" type="number" inputmode="decimal" min="0.1" step="0.1" /></label>
         <label>Y<input id="aDimY" type="number" inputmode="decimal" min="0.1" step="0.1" /></label>
@@ -334,7 +356,7 @@
   <script src="vendor/jszip.min.js"></script>
   <script>
     window.UPDATE_REPO = 'laurentsar/imprim-3d';
-    window.APP_VERSION = '1.14';
+    window.APP_VERSION = '1.15';
   </script>
   <script type="module" src="app.js"></script>
   <script src="update-check.js"></script>

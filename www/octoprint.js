@@ -45,6 +45,8 @@ export class OctoPrint {
     ]);
     return { printer, job, conn };
   }
+  // Commandes G-code brutes (imprimante connectée et inactive).
+  command(cmds) { return this.json('/api/printer/command', 'POST', { commands: cmds }); }
   connect() { return this.json('/api/connection', 'POST', { command: 'connect', autoconnect: true }); }
   jobCmd(command, action) { return this.json('/api/job', 'POST', action ? { command, action } : { command }); }
   files() { return this.req('/api/files/local?recursive=false'); }

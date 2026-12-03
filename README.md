@@ -93,6 +93,23 @@ collée à la main. Envoi `POST /api/files/local` (multipart, `print=true` pour
 lancer). En APK, fetch passe par CapacitorHttp : HTTP en clair autorisé
 (`network_security_config.xml`), pas de CORS.
 
+## Échelle
+Curseur (1 % → maximum du plateau) et **champ libre en %** (ex. 500 %) dans
+l'atelier ; cotes X/Y/Z en mm. Toute échelle est **ramenée à la taille du
+plateau** (plateau − 4 mm pour la jupe, 250 mm de haut), proportions et
+étirements conservés ; le maximum possible est affiché.
+
+## Nivellement du plateau
+Sonde BLTouch, maillage bilinéaire 5×5 (firmware ~/ender3-marlin). D'après la doc
+Marlin (G29 bilinéaire, M420) : à chaque impression, `M420 S1 Z10` après `G28`
+(maillage enregistré, correction fondue sur 10 mm) ; **G29 complet + M500**
+inséré automatiquement au lancement quand il est dû : premier maillage, puis tous
+les 7 jours ou 10 impressions (réglable, ou « avant chaque impression » /
+« jamais »). Cura chauffe le plateau (M190) avant le G-code de démarrage, donc
+le maillage se fait plateau chaud. Bouton **🧭 Niveler le plateau** : M190 S60,
+M48 (répétabilité de la sonde, terminal OctoPrint), G29, M500. L'offset Z reste
+à régler une fois (assistant d'offset Z de l'imprimante + M500).
+
 ## Prise de l'imprimante
 ⚙️ Réglages → 🔌 Prise de l'imprimante (`www/plug.js`), puis bouton **⏻** en tête
 de 🖨️ Imprimante (visible même si l'imprimante est éteinte) :

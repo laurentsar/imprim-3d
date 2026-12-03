@@ -1058,6 +1058,26 @@ function atelierClose() {
 const currentRaw = () => A.sel < 0 ? concat(A.objects.map(o => o.tris)) : A.objects[A.sel].tris;
 
 const MAX_Z = 250;
+// Volume utile : plateau moins 2 mm de marge par côté (jupe), hauteur 250 mm.
+const bedLim = () => [cfg.bed - 4, cfg.bed - 4, MAX_Z];
+// Facteur max (proportions gardées) pour que la pièce, telle qu'orientée,
+// tienne sur le plateau.
+const fitFactor = () => (A.size ? Math.min(...A.size.map((d, k) => (d > 0 ? bedLim()[k] / d : Infinity))) : Infinity);
+// Échelle uniforme maximale en %, d'après la taille actuelle.
+const maxPct = () => { const f = fitFactor(); return isFinite(f) ? A.scale[0] * f : Infinity; };
+// Applique une nouvelle échelle, ramenée à la taille du plateau si besoin
+// (proportions et étirements conservés).
+function setScale(next) {
+  A.scale = next;
+  updateMesh();
+  const f = fitFactor();
+  if (f < 0.9995) {
+    A.scale = A.scale.map(v => v * f);
+    updateMesh();
+    const [x, y, z] = A.size;
+    toast(`📏 Limité au plateau : ${x.toFixed(0)} × ${y.toFixed(0)} × ${z.toFixed(0)} mm`, 3500);
+  }
+}
 function updateMesh() {
   A.tris = prepare(currentRaw(), { rot: A.rot, scale: A.scale });
   const b = bounds(A.tris);
@@ -1069,6 +1089,10 @@ function updateMesh() {
   $('aSize').classList.toggle('bad', big);
   ['aDimX', 'aDimY', 'aDimZ'].forEach((id, k) => { if (document.activeElement !== $(id)) $(id).value = b.size[k].toFixed(1); });
   showScale();
+  const mp = maxPct();
+  $('aScale').max = isFinite(mp) ? Math.max(1, Math.floor(mp)) : 400;
+  showScale();
+  $('aScaleMax').textContent = isFinite(mp) ? `max ${Math.floor(mp).toLocaleString('fr-FR')} % (plateau)` : '';
   $('aSlice').disabled = big;
   A.viewer && A.viewer.show(A.tris, big);
   A.gcode = null;
@@ -1080,6 +1104,7 @@ function showScale() {
   const uni = Math.abs(a - b) < 1e-6 && Math.abs(a - c) < 1e-6;
   $('aScale').value = Math.round(uni ? a : (a + b + c) / 3);
   $('aScaleV').textContent = uni ? (Math.round(a * 10) / 10).toLocaleString('fr-FR') + ' %' : `${fmtPct(a)} / ${fmtPct(b)} / ${fmtPct(c)} %`;
+  if (document.activeElement !== $('aScaleN')) $('aScaleN').value = uni ? Math.round(a * 10) / 10 : '';
 }
 const fmtPct = v => Math.round(v).toString();
 $('aObj').addEventListener('change', () => { A.sel = +$('aObj').value; A.rot = bestFlatRotation(currentRaw()); updateMesh(); });
@@ -1092,24 +1117,31 @@ document.querySelectorAll('[data-rot]').forEach(b => b.addEventListener('click',
 $('aFlat').addEventListener('click', () => { A.rot = bestFlatRotation(currentRaw()); updateMesh(); });
 $('aReset').addEventListener('click', () => { A.rot = [0, 0, 0]; A.scale = [100, 100, 100]; updateMesh(); });
 $('aScale').addEventListener('input', () => { $('aScaleV').textContent = $('aScale').value + ' %'; });
-$('aScale').addEventListener('change', () => { const v = +$('aScale').value; A.scale = [v, v, v]; updateMesh(); });
+$('aScale').addEventListener('change', () => { const v = +$('aScale').value; setScale([v, v, v]); });
+// Champ libre : n'importe quelle valeur (ex. 500 %), ramenée au plateau.
+$('aScaleN').addEventListener('change', () => {
+  const v = parseFloat(String($('aScaleN').value).replace(',', '.'));
+  $('aScaleN').blur();
+  if (!A.tris || !(v > 0)) { updateMesh(); return; }
+  setScale([v, v, v]);
+});
 // Cotes en mm (axes du plateau) : proportionnel, ou un seul axe si 🔗 décoché.
 ['aDimX', 'aDimY', 'aDimZ'].forEach((id, axis) => $(id).addEventListener('change', () => {
   const v = parseFloat(String($(id).value).replace(',', '.'));
   const cur = A.size && A.size[axis];
   if (!A.tris || !cur || !(v > 0)) { updateMesh(); return; }
   const f = v / cur;
-  if ($('aLock').checked) A.scale = A.scale.map(s => s * f);
-  else { const m = modelAxis(axis, A.rot); A.scale = [...A.scale]; A.scale[m] *= f; }
+  let next;
+  if ($('aLock').checked) next = A.scale.map(s => s * f);
+  else { const m = modelAxis(axis, A.rot); next = [...A.scale]; next[m] *= f; }
   $(id).blur();
-  updateMesh();
+  setScale(next);
 }));
 // Taille max : agrandit / réduit (proportions gardées) pour remplir le volume
 // d'impression, avec 2 mm de marge pour la jupe.
 $('aFit').addEventListener('click', () => {
   if (!A.tris || !A.size) return;
-  const lim = [cfg.bed - 4, cfg.bed - 4, MAX_Z];
-  const f = Math.min(...A.size.map((d, k) => d > 0 ? lim[k] / d : Infinity));
+  const f = fitFactor();
   if (!isFinite(f)) return;
   A.scale = A.scale.map(s => s * f);
   updateMesh();
@@ -1189,6 +1221,40 @@ function gcodeName() {
   const o = A.meta.opts;
   return `${base}_${o.material}_${A.meta.layerHeight}mm_${o.infill}pc.gcode`;
 }
+// ---- nivellement du plateau (BLTouch, maillage bilinéaire 5×5) ----
+// Recommandations Marlin (G29 bilinéaire / M420) : maillage enregistré en EEPROM
+// (M500) et rechargé à chaque impression par M420 S1 après G28, avec fondu de la
+// correction sur 10 mm (M420 Z10) ; G29 complet de temps en temps seulement
+// (temps, usure de la sonde), plateau à température. Cura chauffe le plateau
+// (M190) avant le G-code de démarrage, donc le G29 se fait plateau chaud.
+const LEVEL_DEF = { mode: 'auto', days: 7, prints: 10 };
+const levelCfg = () => ({ ...LEVEL_DEF, ...(cfg.level || {}) });
+function levelDue() {
+  const L = levelCfg(), m = cfg.mesh;
+  if (L.mode === 'never') return null;
+  if (L.mode === 'always') return 'à chaque impression';
+  if (!m || !m.at) return 'premier maillage';
+  const days = (Date.now() - m.at) / 864e5;
+  if (days >= L.days) return `dernier maillage il y a ${Math.floor(days)} j`;
+  if ((m.prints || 0) >= L.prints) return `${m.prints} impressions depuis le dernier maillage`;
+  return null;
+}
+const FADE = 'M420 S1 Z10 ; maillage enregistré, correction fondue sur 10 mm';
+function withLeveling(g, why) {
+  const block = why
+    ? `G29 ; nivellement complet du plateau (Imprim 3D : ${why})\nM500 ; mémorise le maillage\n${FADE}`
+    : FADE;
+  if (/^M420 S1\b.*$/m.test(g)) return g.replace(/^M420 S1\b.*$/m, block);
+  return g.replace(/^G28\b.*$/m, m => m + '\n' + block);
+}
+function levelInfo() {
+  const m = cfg.mesh, L = levelCfg();
+  const last = m && m.at ? `dernier maillage : ${new Date(m.at).toLocaleDateString('fr-FR')} · ${m.prints || 0} impression${(m.prints || 0) > 1 ? 's' : ''} depuis` : 'aucun maillage fait par l\'appli';
+  const rule = L.mode === 'never' ? 'jamais (maillage enregistré seulement)' : L.mode === 'always' ? 'avant chaque impression' : `tous les ${L.days} j ou ${L.prints} impressions`;
+  return `🧭 Nivellement complet : ${rule} — ${last}`;
+}
+function showLevelInfo() { const t = levelInfo(); if ($('levelInfo')) $('levelInfo').textContent = t; if ($('cfgLevelInfo')) $('cfgLevelInfo').textContent = t; }
+
 async function send(print) {
   if (!A.gcode) return;
   const op = octo();
@@ -1200,11 +1266,16 @@ async function send(print) {
       const s = st && st.printer && st.printer.state && st.printer.state.flags;
       if (!s) { if (!confirm('L\'imprimante n\'est pas connectée à OctoPrint. Envoyer quand même et tenter l\'impression ?')) return; await op.connect().catch(() => {}); }
       else if (s.printing || s.paused) { toast('Une impression est déjà en cours'); return; }
-      if (!confirm(`Lancer l'impression de « ${A.name} » (${fmtDur(A.meta.time)}) ? Plateau propre et filament ${A.meta.opts.material} chargé ?`)) return;
     }
+    const why = levelDue();
+    if (print && !confirm(`Lancer l'impression de « ${A.name} » (${fmtDur(A.meta.time)}) ? Plateau propre et filament ${A.meta.opts.material} chargé ?`
+      + (why ? `\n\n🧭 Nivellement complet du plateau avant l'impression (${why}) : environ 2 min de plus.` : ''))) return;
     msg.textContent = '⏳ Envoi à OctoPrint…';
     const name = gcodeName();
-    await op.upload(name, A.gcode, print);
+    await op.upload(name, withLeveling(A.gcode, why), print);
+    // Compteur : seulement pour une impression lancée (un fichier juste envoyé
+    // garde le G29 s'il était dû, sans remettre le compteur à zéro).
+    if (print) { cfg.mesh = why ? { at: Date.now(), prints: 1 } : { ...(cfg.mesh || {}), prints: ((cfg.mesh && cfg.mesh.prints) || 0) + 1 }; saveCfg(); showLevelInfo(); }
     msg.textContent = print ? `▶️ Impression lancée : ${name}` : `📤 Envoyé : ${name}`;
     toast(print ? '▶️ Impression lancée' : '📤 Envoyé à OctoPrint');
   } catch (e) {
@@ -1338,6 +1409,24 @@ document.querySelectorAll('[data-heat]').forEach(b => b.addEventListener('click'
   try { await octo().preheat(m ? m.nozzle : 0, m ? m.bed : 0); toast(m ? `🔥 Chauffe ${m.nozzle}/${m.bed} °C` : '❄️ Chauffe coupée'); setTimeout(() => refreshPrinter(true), 1500); }
   catch (e) { toast('⚠️ ' + e.message); }
 }));
+// « Niveler maintenant » : plateau à 60 °C, test de répétabilité de la sonde
+// (M48, résultat dans le terminal OctoPrint ; écart type attendu ≲ 0,02 mm),
+// G29 complet, M500, puis plateau coupé.
+$('prLevel').addEventListener('click', async () => {
+  const op = octo();
+  if (!op.ok) { toast('Règle OctoPrint dans ⚙️ Réglages'); return; }
+  const st = await op.state().catch(() => null);
+  const f = st && st.printer && st.printer.state && st.printer.state.flags;
+  if (!f || !f.operational) { toast('⚠️ Imprimante non connectée à OctoPrint'); return; }
+  if (f.printing || f.paused) { toast('Une impression est en cours'); return; }
+  if (!confirm('Niveler le plateau maintenant ?\nChauffe du plateau à 60 °C, test de la sonde (M48), maillage 5×5 (G29) puis mémorisation. Environ 4 min ; plateau propre et rien dessus.')) return;
+  try {
+    await op.command(['M190 S60', 'G28', 'M48 P10 X110 Y110 V2', 'G28', 'G29', 'M500', FADE.split(' ;')[0], 'G1 Z10 F600', 'M140 S0', 'M117 Nivellement OK']);
+    cfg.mesh = { at: Date.now(), prints: 0 }; saveCfg(); showLevelInfo();
+    toast('🧭 Nivellement lancé (suivi dans le terminal OctoPrint)', 5000);
+  } catch (e) { toast('⚠️ ' + e.message, 5000); }
+});
+
 // ---- prise commandée ----
 // Verrou empreinte (bio.js) : actif par défaut pour Home Assistant. Sans verrou,
 // jeton des réglages ou de la sauvegarde automatique.
@@ -1447,6 +1536,8 @@ function startPolling() {
 function loadCfgForm() {
   $('cfgOctoUrl').value = cfg.octoUrl; $('cfgOctoKey').value = cfg.octoKey; $('cfgCam').value = cfg.cam;
   $('cfgTvToken').value = cfg.tvToken; $('cfgBed').value = cfg.bed;
+  { const L = levelCfg(); $('cfgLevelMode').value = L.mode; $('cfgLevelDays').value = L.days; $('cfgLevelPrints').value = L.prints; $('cfgLevelAuto').hidden = L.mode !== 'auto'; }
+  showLevelInfo();
   $('cfgPlugType').value = cfg.plugType || ''; $('cfgPlugEntity').value = cfg.plugEntity || '';
   $('cfgHaUrl').value = cfg.haUrl || ''; $('cfgHaToken').value = cfg.haToken || ''; $('cfgPlugUrl').value = cfg.plugUrl || '';
   $('cfgPlugOffScript').value = cfg.plugOffScript ?? 'script.imprimante_3d_eteindre';
@@ -1535,6 +1626,15 @@ $('cfgPlugTest').addEventListener('click', async () => {
 });
 [['cfgOctoUrl', 'octoUrl'], ['cfgOctoKey', 'octoKey'], ['cfgCam', 'cam'], ['cfgTvToken', 'tvToken']].forEach(([id, k]) =>
   $(id).addEventListener('change', () => { cfg[k] = $(id).value.trim(); saveCfg(); if (k.startsWith('octo')) refreshPrinter(true); }));
+[['cfgLevelMode', 'mode'], ['cfgLevelDays', 'days'], ['cfgLevelPrints', 'prints']].forEach(([id, k]) => $(id).addEventListener('change', () => {
+  const v = $(id).value;
+  cfg.level = { ...levelCfg(), [k]: k === 'mode' ? v : Math.max(1, Math.min(365, Math.round(+v) || LEVEL_DEF[k])) };
+  saveCfg(); loadCfgForm();
+}));
+$('cfgLevelReset').addEventListener('click', () => {
+  if (!confirm('Refaire un maillage complet à la prochaine impression ? (à faire après avoir touché aux molettes du plateau ou à l\'offset Z)')) return;
+  cfg.mesh = null; saveCfg(); showLevelInfo();
+});
 $('cfgBed').addEventListener('change', () => { cfg.bed = Math.max(150, Math.min(300, +$('cfgBed').value || 220)); saveCfg(); });
 $('cfgTest').addEventListener('click', async () => {
   const m = $('cfgOctoMsg');
