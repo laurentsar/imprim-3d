@@ -22,7 +22,12 @@ image reçoit un rendu 3D automatique (`www/thumb.js`, mémorisé dans la biblio
 
 **Favoris** : ☆ sur une vignette ou dans la fiche d'un modèle → 📂 Mes fichiers →
 ⭐ Favoris. Stockés dans `localStorage` (`imprim3d:favs`), donc inclus dans la
-sauvegarde Home Assistant.
+sauvegarde Home Assistant. Chaque favori garde la description (texte), les
+photos et le lien du modèle : la fiche s'ouvre même si le site ne répond plus
+(ajout depuis une vignette → fiche récupérée en arrière-plan ; mise à jour à
+chaque ouverture). Un ZIP importé prend son README comme description.
+**☑️ Sélectionner** : suppression de plusieurs favoris d'un coup, avec en option
+les fichiers extraits de leurs ZIP.
 
 **Recherches** : les 15 dernières recherches sont gardées (`cfg.searches`) et
 proposées en puces 🕘 sous le champ (✕ pour en oublier une, « Tout effacer ») et
@@ -35,7 +40,9 @@ et ZIP imbriqués compris, `__MACOSX` ignoré ; un .3mf, qui est aussi un ZIP, e
 reconnu et gardé tel quel). Dans ⭐ Favoris : **📦 Importer un ZIP** en fait un
 favori (vignette = rendu 3D du premier fichier) ; **📦** sur un favori lui
 rattache le ZIP téléchargé depuis le site. « 📂 N fichiers » ouvre la liste des
-fichiers extraits de ce favori.
+fichiers extraits de ce favori. Si l'archive contient plusieurs fichiers, une
+liste (cases à cocher, vignette 3D, dossier, taille) permet de choisir ceux à
+importer ; tous sont cochés par défaut, « Aucun / Tout » inverse la sélection.
 
 Fichiers acceptés : STL (binaire/ASCII) et 3MF (objets, composants, fichiers
 d'objets séparés Bambu/Prusa, transformations). Un 3MF à plusieurs objets

@@ -71,8 +71,15 @@
     <p id="libEmpty" class="empty">Aucun fichier.<br>Garde un modèle depuis <b>🔎 Modèles</b> (💾), importe un fichier ou un lien (🔗), ou partage un lien / un .stl depuis une autre appli vers <b>Imprim 3D</b>.</p>
     </div>
     <div id="libFavs" hidden>
-      <div class="toolbar wrap">
+      <div class="selbar" id="favSelBar" hidden>
+        <span id="favSelN"></span>
+        <button type="button" id="favSelAll">Tout</button>
+        <button type="button" id="favSelDel" class="danger">🗑️ Supprimer</button>
+        <button type="button" id="favSelCancel" title="Annuler">✕</button>
+      </div>
+      <div class="toolbar wrap" id="favTools">
         <button type="button" id="zipBtn" class="primary file-btn">📦 Importer un ZIP</button>
+        <button type="button" id="favSelBtn" class="file-btn">☑️ Sélectionner</button>
         <input id="zipInput" type="file" accept=".zip,application/zip,application/x-zip-compressed,application/octet-stream" multiple hidden />
       </div>
       <p class="small muted">Les fichiers .stl / .3mf du ZIP sont extraits automatiquement dans 📂 Fichiers. Touche <b>📦</b> sur un favori pour lui rattacher le ZIP téléchargé depuis le site.</p>
@@ -195,6 +202,20 @@
   </div>
 
   <!-- ============================ ATELIER ============================ -->
+  <!-- Choix des fichiers d'une archive ZIP -->
+  <div id="zipPick" class="sheet" hidden>
+    <div class="sheet-head">
+      <button class="icon-btn" data-close title="Annuler">←</button>
+      <b id="zpTitle" class="ellipsis"></b>
+      <button class="icon-btn" id="zpAll" type="button">Aucun</button>
+    </div>
+    <div class="sheet-body">
+      <p class="small muted" id="zpInfo"></p>
+      <div id="zpList" class="list"></div>
+    </div>
+    <div class="zp-foot"><button class="primary wide" id="zpGo" type="button">📥 Importer</button></div>
+  </div>
+
   <div id="atelier" class="sheet" hidden>
     <div class="sheet-head">
       <button class="icon-btn" data-close>←</button>
@@ -313,7 +334,7 @@
   <script src="vendor/jszip.min.js"></script>
   <script>
     window.UPDATE_REPO = 'laurentsar/imprim-3d';
-    window.APP_VERSION = '1.13';
+    window.APP_VERSION = '1.14';
   </script>
   <script type="module" src="app.js"></script>
   <script src="update-check.js"></script>

@@ -1,7 +1,7 @@
 // Imprim 3D — modèles (Printables / Thingiverse / MakerWorld / liens) → aperçu 3D
 // → tranchage CuraEngine (WASM) profil Ender 3 → envoi OctoPrint.
 import { SOURCES, allSources, parseLink, downloadModel } from './sources.js';
-import { loadModel, prepare, bounds, bestFlatRotation, toBinarySTL, concat, isZip, extractZip, modelAxis } from './mesh.js';
+import { loadModel, prepare, bounds, bestFlatRotation, toBinarySTL, concat, isZip, extractZip, modelAxis, zipReadme } from './mesh.js';
 import { curaSettings, filamentGrams, MATERIALS, QUALITIES, DEFAULT_OPTS } from './slicer-settings.js';
 import { OctoPrint } from './octoprint.js';
 import { makePlug, haBackup } from './plug.js';
@@ -52,15 +52,24 @@ function openSheet(id, replace = false) {
   if (!sheets.includes(id)) sheets.push(id);
   if (replace) history.replaceState({ sheet: id }, ''); else history.pushState({ sheet: id }, '');
 }
+// Fermer par ← ou ✕ : history.back() retire l'entrée d'historique de la feuille ;
+// le popstate qui en résulte ne doit pas fermer aussi la feuille du dessous.
+let ownBack = 0;
 function closeSheet(id, fromPop = false) {
   $(id).hidden = true;
   const i = sheets.indexOf(id);
   if (i >= 0) sheets.splice(i, 1);
   if (id === 'atelier') atelierClose();
   if (id === 'lightbox') lb3dStop();
-  if (!fromPop) history.back();
+  if (id === 'zipPick') zipPickDone(null);
+  if (!fromPop) { ownBack++; history.back(); }
 }
-window.addEventListener('popstate', () => { const id = sheets[sheets.length - 1]; if (id) closeSheet(id, true); });
+// Attend la fin du retour en arrière (avant d'ouvrir une autre feuille).
+const historySettled = () => new Promise(r => { if (!ownBack) r(); else { const t = setTimeout(r, 400); window.addEventListener('popstate', () => { clearTimeout(t); setTimeout(r, 0); }, { once: true }); } });
+window.addEventListener('popstate', () => {
+  if (ownBack) { ownBack--; return; }
+  const id = sheets[sheets.length - 1]; if (id) closeSheet(id, true);
+});
 document.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); closeSheet(b.closest('.sheet, .lightbox').id); }));
 
 // ---------------- bibliothèque locale (IndexedDB) ----------------
@@ -109,14 +118,82 @@ async function unpack(name, data) {
 }
 // unpack + keepFile. Les fichiers d'une même archive gardent leur chemin dans
 // l'identifiant (deux « part.stl » dans des dossiers différents restent distincts).
+// Archive à plusieurs fichiers : l'utilisateur choisit lesquels importer.
 async function keepAll(name, data, meta = {}) {
-  const files = await unpack(name, data);
-  const zipped = files.length > 1 || files[0].path;
+  const all = await unpack(name, data);
+  const zipped = all.length > 1 || all[0].path;
+  const files = all.length > 1 ? await pickZipFiles(name, all) : all;
   for (const f of files) {
     f.id = await keepFile(f.name, f.data, zipped ? { ...meta, fileId: (meta.fileId || name) + '/' + f.path, zip: name } : meta);
   }
   return files;
 }
+// ---- choix des fichiers d'une archive ----
+// Feuille listant les fichiers du ZIP (cases à cocher, vignette 3D, taille).
+// Résout avec la sélection ; annuler (← ou retour Android) lève une erreur « cancel ».
+let zipPickResolve = null, zipPickFiles = [], zipPickGen = 0;
+function zipPickDone(sel) {
+  const r = zipPickResolve;
+  zipPickResolve = null;
+  zipPickGen++;
+  if (r) r(sel);
+}
+async function pickZipFiles(name, files) {
+  if (zipPickResolve) zipPickDone(null);
+  zipPickFiles = files;
+  $('zpTitle').textContent = name;
+  $('zpList').innerHTML = files.map((f, i) => {
+    const dir = f.path.includes('/') ? f.path.slice(0, f.path.lastIndexOf('/')) : '';
+    return `<label class="item zp-item">
+      <input type="checkbox" checked data-i="${i}">
+      <div class="ph" data-i="${i}">⏳</div>
+      <div class="body"><div class="name">${esc(f.name)}</div><div class="meta">${dir ? '📁 ' + esc(dir) + ' · ' : ''}${fmtSize(f.data.byteLength)}</div></div>
+    </label>`;
+  }).join('');
+  zpCount();
+  $('toast').hidden = true;
+  openSheet('zipPick');
+  zpThumbs(zipPickGen);
+  const sel = await new Promise(r => { zipPickResolve = r; });
+  await historySettled();
+  if (!sel || !sel.length) { const e = new Error('Import annulé'); e.cancel = true; throw e; }
+  return sel;
+}
+function zpChecked() { return [...$('zpList').querySelectorAll('input:checked')].map(c => zipPickFiles[+c.dataset.i]); }
+function zpCount() {
+  const n = zpChecked().length, tot = zipPickFiles.length;
+  $('zpGo').textContent = n ? `📥 Importer ${n} fichier${n > 1 ? 's' : ''}` : 'Choisis au moins un fichier';
+  $('zpGo').disabled = !n;
+  $('zpAll').textContent = n === tot ? 'Aucun' : 'Tout';
+  $('zpInfo').textContent = `${tot} fichiers 3D dans l'archive · ${n} sélectionné${n > 1 ? 's' : ''}`;
+}
+// Vignettes 3D, une à la fois (s'arrête si la feuille est fermée).
+async function zpThumbs(gen) {
+  let renderThumb;
+  try { ({ renderThumb } = await import('./thumb.js')); } catch (e) { renderThumb = null; }
+  for (let i = 0; i < zipPickFiles.length; i++) {
+    if (gen !== zipPickGen) return;
+    const ph = $('zpList').querySelector(`.ph[data-i="${i}"]`);
+    let url = '';
+    try { if (renderThumb && zipPickFiles[i].data.byteLength < 40e6) url = await renderThumb(zipPickFiles[i].name, zipPickFiles[i].data, 160); } catch (e) { /* illisible */ }
+    if (gen !== zipPickGen || !ph) return;
+    ph.outerHTML = url ? `<img src="${url}" alt="">` : '<div class="ph">🧊</div>';
+    await new Promise(r => setTimeout(r, 30));
+  }
+}
+$('zpList').addEventListener('change', zpCount);
+$('zpAll').addEventListener('click', () => {
+  const on = zpChecked().length !== zipPickFiles.length;
+  $('zpList').querySelectorAll('input').forEach(c => { c.checked = on; });
+  zpCount();
+});
+$('zpGo').addEventListener('click', () => {
+  const sel = zpChecked();
+  if (!sel.length) return;
+  zipPickDone(sel);
+  closeSheet('zipPick');
+});
+const errMsg = (err, what = '') => err.cancel ? 'Import annulé' : '⚠️ ' + (what ? what + ' : ' : '') + err.message;
 const extractedMsg = (files, name) => `📦 ${files.length} fichier${files.length > 1 ? 's' : ''} extrait${files.length > 1 ? 's' : ''} de ${name}`;
 
 // libFilter : n'afficher que les fichiers extraits d'un favori ({ key, name }).
@@ -194,7 +271,7 @@ $('fileInput').addEventListener('change', async e => {
       if (files.length > 1 || files[0].path) toast(extractedMsg(files, f.name), 4000);
       if (one && files.length === 1) openAtelier(files[0].name, files[0].data, '', { replace: fromDetail });
       else if (one && fromDetail) closeSheet('detail');
-    } catch (err) { toast('⚠️ ' + f.name + ' : ' + err.message, 5000); }
+    } catch (err) { toast(errMsg(err, f.name), 5000); }
   }
   e.target.value = '';
   renderLibrary();
@@ -329,15 +406,47 @@ try { favs = JSON.parse(localStorage.getItem(FAV_KEY) || '[]'); } catch (e) { fa
 const favKey = (src, id) => src + ':' + id;
 const isFav = (src, id) => favs.some(f => favKey(f.src, f.id) === favKey(src, id));
 function saveFavs() { try { localStorage.setItem(FAV_KEY, JSON.stringify(favs)); } catch (e) { toast('Stockage local indisponible'); } }
+// La description (texte), les photos et le lien du modèle sont gardés dans le
+// favori : la fiche reste lisible même si le site ne répond plus ou hors ligne.
+const DESC_MAX = 20000;
+const descOf = d => htmlToText(d.html).slice(0, DESC_MAX);
+function favInfo(fav, d) {
+  if (d.name) fav.name = d.name;
+  if (d.author) fav.author = d.author;
+  if (d.url) fav.url = d.url;
+  if (d.images && d.images.length) { fav.images = d.images.slice(0, 8); if (!fav.img) fav.img = d.images[0]; }
+  const desc = descOf(d);
+  if (desc) fav.desc = desc;
+}
 function toggleFav(it) {
   const k = favKey(it.src, it.id);
   if (isFav(it.src, it.id)) { favs = favs.filter(f => favKey(f.src, f.id) !== k); toast('☆ Retiré des favoris'); }
-  else { favs.unshift({ src: it.src, id: String(it.id), name: it.name || '', img: it.img || '', author: it.author || '', date: Date.now() }); toast('⭐ Ajouté aux favoris (📂 Mes fichiers → ⭐ Favoris)'); }
+  else {
+    const fav = { src: it.src, id: String(it.id), name: it.name || '', img: it.img || '', author: it.author || '', date: Date.now() };
+    if (it.detail) favInfo(fav, it.detail);
+    favs.unshift(fav);
+    toast('⭐ Ajouté aux favoris (📂 Mes fichiers → ⭐ Favoris)');
+    if (!it.detail) fetchFavInfo(fav);
+  }
   saveFavs();
   // met à jour toutes les étoiles visibles de ce modèle
   document.querySelectorAll(`[data-fav="${CSS.escape(k)}"]`).forEach(el => { const on = isFav(it.src, it.id); el.textContent = on ? '⭐' : '☆'; el.classList.toggle('on', on); });
   if (curDetail && favKey(curDetail.src, curDetail.id) === k) setDetailFav();
   renderFavs();
+}
+// Favori ajouté depuis une vignette : la fiche n'a pas été chargée → la
+// récupérer en arrière-plan pour garder sa description.
+async function fetchFavInfo(fav) {
+  const S = SOURCES[fav.src];
+  if (!S || !S.detail || fav.src === 'all') return;
+  try {
+    const d = await S.detail(fav.id, { token: cfg.tvToken });
+    const cur = favs.find(x => favKey(x.src, x.id) === favKey(fav.src, fav.id));
+    if (!cur) return;
+    favInfo(cur, d);
+    saveFavs();
+    renderFavs();
+  } catch (e) { /* site injoignable : réessayé à la prochaine ouverture de la fiche */ }
 }
 const favMark = it => { const on = isFav(it.src, it.id); return `<span class="fav${on ? ' on' : ''}" role="button" aria-label="Favori" data-fav="${esc(favKey(it.src, it.id))}">${on ? '⭐' : '☆'}</span>`; };
 // inFavs : carte de l'onglet Favoris → bouton 📦 (ajouter un ZIP) et lien vers les fichiers extraits.
@@ -345,13 +454,15 @@ function cardHTML(it, showSite, inFavs = false) {
   const k = esc(favKey(it.src, it.id));
   const site = it.src === 'zip' ? '📦 ZIP' : (DIRECT.has(it.src) ? '⬇️ ' : '') + (SOURCES[it.src]?.label || it.src);
   return `
-      <button class="mcard" data-src="${esc(it.src)}" data-id="${esc(it.id)}">
+      <button class="mcard${inFavs && favSel && favSel.has(favKey(it.src, it.id)) ? ' sel' : ''}" data-src="${esc(it.src)}" data-id="${esc(it.id)}">
         ${favMark(it)}
         ${inFavs ? `<span class="zipb" role="button" aria-label="Ajouter un ZIP" title="Ajouter un ZIP : les .stl sont extraits dans Mes fichiers" data-zip="${k}">📦</span>` : ''}
         ${it.img ? `<img src="${esc(it.img)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : `<span class="noimg">${it.src === 'zip' ? '📦' : '🧊'}</span>`}
         <span class="t">${esc(it.name)}</span>
         <span class="m">${showSite ? `<i class="badge">${esc(site)}</i> ` : ''}${esc(it.author)}${it.likes != null ? ' · ❤️ ' + it.likes : ''}</span>
+        ${inFavs && it.desc ? `<span class="d">${esc(it.desc.slice(0, 200))}</span>` : ''}
         ${inFavs && it.files ? `<span class="m"><i class="badge files" role="button" data-favfiles="${k}">📂 ${it.files} fichier${it.files > 1 ? 's' : ''}</i></span>` : ''}
+        ${inFavs ? `<span class="selmark" aria-hidden="true">${favSel && favSel.has(favKey(it.src, it.id)) ? '✓' : ''}</span>` : ''}
       </button>`;
 }
 // Garde les infos des vignettes affichées, pour ajouter un favori sans refaire de requête.
@@ -361,17 +472,69 @@ function onCardClick(e) {
   const c = e.target.closest('.mcard');
   if (!c) return;
   const k = favKey(c.dataset.src, c.dataset.id);
+  if (favSel && c.closest('#favGrid')) { e.stopPropagation(); favSelToggle(k); return; }
   if (f) { e.stopPropagation(); toggleFav(shown.get(k) || favs.find(x => favKey(x.src, x.id) === k)); return; }
   const fav = favs.find(x => favKey(x.src, x.id) === k);
   if (e.target.closest('[data-zip]')) { e.stopPropagation(); pickZip(fav); return; }
-  if (e.target.closest('[data-favfiles]') || c.dataset.src === 'zip') { e.stopPropagation(); showFavFiles(fav || { src: c.dataset.src, id: c.dataset.id, name: '' }); return; }
+  if (e.target.closest('[data-favfiles]')) { e.stopPropagation(); showFavFiles(fav || { src: c.dataset.src, id: c.dataset.id, name: '' }); return; }
   openDetail(c.dataset.src, c.dataset.id);
 }
 function renderFavs() {
   $('nFavs').textContent = favs.length ? `(${favs.length})` : '';
   $('favEmpty').hidden = favs.length > 0;
+  if (favSel) for (const k of [...favSel]) if (!favs.some(f => favKey(f.src, f.id) === k)) favSel.delete(k);
+  $('favGrid').classList.toggle('selecting', !!favSel);
   $('favGrid').innerHTML = favs.map(f => cardHTML(f, true, true)).join('');
+  favSelBar();
 }
+
+// ---- suppression multiple ----
+// « ☑️ Sélectionner » : un appui coche / décoche une carte ; « 🗑️ Supprimer »
+// retire les favoris cochés (et, sur demande, les fichiers extraits de leurs ZIP).
+let favSel = null;
+function favSelBar() {
+  const on = !!favSel;
+  $('favTools').hidden = on;
+  $('favSelBar').hidden = !on;
+  if (!on) return;
+  const n = favSel.size;
+  $('favSelN').textContent = n ? `${n} sélectionné${n > 1 ? 's' : ''}` : 'Touche les favoris à supprimer';
+  $('favSelAll').textContent = n === favs.length && n ? 'Aucun' : 'Tout';
+  $('favSelDel').disabled = !n;
+}
+function favSelToggle(k) {
+  if (favSel.has(k)) favSel.delete(k); else favSel.add(k);
+  const card = [...$('favGrid').children].find(c => favKey(c.dataset.src, c.dataset.id) === k);
+  if (card) { card.classList.toggle('sel', favSel.has(k)); card.querySelector('.selmark').textContent = favSel.has(k) ? '✓' : ''; }
+  favSelBar();
+}
+function favSelMode(on) { favSel = on ? new Set() : null; renderFavs(); }
+$('favSelBtn').addEventListener('click', () => favSelMode(true));
+$('favSelCancel').addEventListener('click', () => favSelMode(false));
+$('favSelAll').addEventListener('click', () => {
+  favSel = favSel.size === favs.length ? new Set() : new Set(favs.map(f => favKey(f.src, f.id)));
+  renderFavs();
+});
+$('favSelDel').addEventListener('click', async () => {
+  const keys = new Set(favSel);
+  if (!keys.size) return;
+  const n = keys.size;
+  if (!confirm(`Retirer ${n} favori${n > 1 ? 's' : ''} ?`)) return;
+  let files = [];
+  try { files = (await DB.all()).filter(m => m.fav && keys.has(m.fav)); } catch (e) { /* stockage indisponible */ }
+  let delFiles = false;
+  if (files.length) delFiles = confirm(`Supprimer aussi les ${files.length} fichier${files.length > 1 ? 's' : ''} extrait${files.length > 1 ? 's' : ''} de leurs ZIP (📂 Fichiers) ?\n\nOK = supprimer · Annuler = les garder`);
+  favs = favs.filter(f => !keys.has(favKey(f.src, f.id)));
+  saveFavs();
+  if (delFiles) for (const m of files) await DB.del(m.id);
+  else for (const m of files) { delete m.fav; await DB.put(m); }   // fichiers gardés, détachés du favori
+  favSel = null;
+  renderFavs();
+  renderLibrary();
+  document.querySelectorAll('[data-fav]').forEach(el => { const k = el.dataset.fav; if (keys.has(k)) { el.textContent = '☆'; el.classList.remove('on'); } });
+  if (curDetail && keys.has(favKey(curDetail.src, curDetail.id))) setDetailFav();
+  toast(`🗑️ ${n} favori${n > 1 ? 's' : ''} retiré${n > 1 ? 's' : ''}` + (delFiles ? ` et ${files.length} fichier${files.length > 1 ? 's' : ''} supprimé${files.length > 1 ? 's' : ''}` : ''));
+});
 
 // ---- ZIP dans les favoris ----
 // 📦 sur un favori : le ZIP (téléchargé depuis Printables, Thingiverse…) est
@@ -384,7 +547,7 @@ $('zipInput').addEventListener('change', async e => {
   const target = zipTarget;
   zipTarget = null;
   for (const f of [...e.target.files]) {
-    try { await importZipToFav(f.name, await f.arrayBuffer(), target); } catch (err) { toast('⚠️ ' + f.name + ' : ' + err.message, 5000); }
+    try { await importZipToFav(f.name, await f.arrayBuffer(), target); } catch (err) { toast(errMsg(err, f.name), 5000); }
   }
   e.target.value = '';
 });
@@ -395,6 +558,7 @@ async function importZipToFav(name, data, target) {
     if (!isZip(data)) throw new Error('ce n\'est pas une archive ZIP');
     files = files.map(f => ({ ...f, path: f.name }));   // ZIP qui est en fait un .3mf
   }
+  if (files.length > 1) files = await pickZipFiles(name, files);
   let fav = target && favs.find(x => favKey(x.src, x.id) === favKey(target.src, target.id));
   if (!fav) {
     fav = { src: 'zip', id: name + ':' + data.byteLength, name: name.replace(/\.zip$/i, ''), img: '', author: '', date: Date.now() };
@@ -407,6 +571,7 @@ async function importZipToFav(name, data, target) {
   // Compte les fichiers réellement rangés pour ce favori (un ZIP réimporté ne double pas).
   fav.files = (await DB.all()).filter(m => m.fav === k).length;
   fav.zip = name;
+  if (!fav.desc) { const r = await zipReadme(data); if (r) fav.desc = (r.html ? htmlToText(r.text) : r.text.trim()).slice(0, DESC_MAX); }
   if (fav.src === 'zip') fav.author = `${fav.files} fichier${fav.files > 1 ? 's' : ''} 3D`;
   saveFavs();
   renderFavs();
@@ -443,6 +608,7 @@ $('libSeg').addEventListener('click', e => {
   const b = e.target.closest('button');
   if (!b) return;
   cfg.libView = b.dataset.view; saveCfg();
+  if (favSel) favSelMode(false);
   if (libFilter) { libFilter = null; renderLibrary(); }
   showLibView();
 });
@@ -461,7 +627,7 @@ function setDetailFav() {
 }
 $('dFav').addEventListener('click', () => {
   if (!curDetail) return;
-  toggleFav({ src: curDetail.src, id: curDetail.id, name: curDetail.name, img: curDetail.images[0] || '', author: curDetail.author });
+  toggleFav({ src: curDetail.src, id: curDetail.id, name: curDetail.name, img: curDetail.images[0] || '', author: curDetail.author, detail: curDetail.offline ? null : curDetail });
 });
 
 // ---------------- parcourir les sources ----------------
@@ -613,10 +779,14 @@ async function openDetail(src, id) {
   $('dDesc').textContent = '';
   $('dAuthor').textContent = '';
   $('dExternal').hidden = true;
+  $('dOpen').hidden = false;
+  const fav = favs.find(x => favKey(x.src, x.id) === favKey(src, String(id)));
+  if (src === 'zip' || !SOURCES[src]) { if (fav) showFavOffline(fav); return; }
   try {
     const d = await SOURCES[src].detail(id, { token: cfg.tvToken });
     curDetail = d;
     setDetailFav();
+    if (fav) { favInfo(fav, d); saveFavs(); }   // garde la description à jour
     $('dTitle').textContent = d.name;
     $('dAuthor').textContent = (d.author ? 'par ' + d.author + ' · ' : '') + SOURCES[src].label;
     $('dGallery').innerHTML = d.images.slice(0, 12).map(u => `<img src="${esc(u)}" alt="" loading="lazy" referrerpolicy="no-referrer">`).join('');
@@ -648,9 +818,30 @@ async function openDetail(src, id) {
         </div>`).join('') : '<p class="muted small">Aucun fichier .stl / .3mf dans ce modèle.</p>';
     }
   } catch (e) {
+    if (fav) { showFavOffline(fav, e.message); return; }
     $('dTitle').textContent = 'Erreur';
     $('dFiles').innerHTML = `<p class="note">⚠️ ${esc(e.message)}</p>`;
   }
+}
+// Fiche d'un favori à partir des infos gardées (ZIP importé, site injoignable).
+function showFavOffline(fav, err = '') {
+  const imgs = (fav.images && fav.images.length ? fav.images : [fav.img]).filter(Boolean);
+  curDetail = { src: fav.src, id: fav.id, name: fav.name, author: fav.author, url: fav.url || '', images: imgs, files: [], html: '', offline: true };
+  setDetailFav();
+  $('dTitle').textContent = fav.name;
+  $('dAuthor').textContent = fav.src === 'zip' ? '📦 ZIP importé' + (fav.zip ? ' · ' + fav.zip : '') : (fav.author ? 'par ' + fav.author + ' · ' : '') + (SOURCES[fav.src]?.label || fav.src);
+  $('dOpen').hidden = !fav.url;
+  $('dGallery').innerHTML = imgs.map(u => `<img src="${esc(u)}" alt="" loading="lazy" referrerpolicy="no-referrer">`).join('');
+  $('dGallery').onclick = e => {
+    const im = e.target.closest('img');
+    if (im) openLightbox(imgs.map(src => ({ src, cap: fav.name })), [...$('dGallery').children].indexOf(im));
+  };
+  $('dDesc').textContent = fav.desc || '—';
+  $('dDesc').closest('details').open = !!fav.desc;
+  if (/failed to fetch|network|load failed/i.test(err)) err = 'Site injoignable (hors ligne ?)';
+  $('dFiles').innerHTML = (err ? `<p class="note">⚠️ ${esc(err)}<br>Fiche affichée à partir des infos enregistrées dans le favori.</p>` : '')
+    + (fav.files ? `<button class="primary" id="dFavFiles">📂 Voir les ${fav.files} fichier${fav.files > 1 ? 's' : ''} extrait${fav.files > 1 ? 's' : ''}</button>` : (err ? '' : '<p class="muted small">Aucun fichier.</p>'));
+  if (fav.files) $('dFavFiles').onclick = () => { closeSheet('detail'); showFavFiles(fav); };
 }
 $('dOpen').addEventListener('click', () => curDetail && openExternal(curDetail.url));
 $('dFiles').addEventListener('click', async e => {
@@ -668,7 +859,7 @@ $('dFiles').addEventListener('click', async e => {
     else if (b.dataset.act === 'keep') toast('💾 Gardé dans Mes fichiers');
     else openAtelier(files[0].name, files[0].data, curDetail.name);
   } catch (err) {
-    toast('⚠️ ' + err.message, 5000);
+    toast(errMsg(err), 5000);
   } finally {
     b.disabled = false;
     b.textContent = old;
@@ -698,7 +889,8 @@ async function handleLink(text, { toLibrary = false } = {}) {
       for (const f of d.files) {
         toast(`⏳ ${++n}/${d.files.length} · ${f.name}`, 60000);
         const data = await f.get();
-        await keepAll(f.name, data, { src: d.src, fileId: f.id, model: d.name, preview: f.preview || d.images[0] || '', url: d.url });
+        try { await keepAll(f.name, data, { src: d.src, fileId: f.id, model: d.name, preview: f.preview || d.images[0] || '', url: d.url }); }
+        catch (err) { if (!err.cancel) throw err; n--; }
       }
       toast(`💾 ${n} fichier${n > 1 ? 's' : ''} ajouté${n > 1 ? 's' : ''} : ${d.name}`);
       return;
@@ -708,7 +900,7 @@ async function handleLink(text, { toLibrary = false } = {}) {
     if (files.length > 1) toast(extractedMsg(files, name) + ' → 📂 Mes fichiers', 4000);
     else if (toLibrary) toast('💾 Ajouté à Mes fichiers : ' + files[0].name);
     else openAtelier(files[0].name, files[0].data);
-  } catch (e) { toast('⚠️ ' + e.message, 5000); }
+  } catch (e) { toast(errMsg(e), 5000); }
 }
 
 async function askLink(opts) {
@@ -732,7 +924,7 @@ async function onShare(ev) {
     }
     const t = (ev.texts || []).join(' ') || ev.title || '';
     if (t) handleLink(t);
-  } catch (e) { toast('⚠️ Partage : ' + e.message, 5000); }
+  } catch (e) { toast(errMsg(e, 'Partage'), 5000); }
 }
 const ST = Cap && Cap.Plugins && Cap.Plugins.CapacitorShareTarget;
 if (ST) ST.addListener('shareReceived', onShare);
