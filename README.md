@@ -43,7 +43,7 @@ et ZIP imbriqués compris, `__MACOSX` ignoré ; un .3mf, qui est aussi un ZIP, e
 reconnu et gardé tel quel). Dans ⭐ Favoris : **📦 Importer un ZIP** en fait un
 favori (vignette = rendu 3D du premier fichier) ; **📦** sur un favori lui
 rattache le ZIP téléchargé depuis le site. « 📂 N fichiers » ouvre la liste des
-fichiers extraits de ce favori. Si l'archive contient plusieurs fichiers, une
+fichiers extraits de ce favori. Dans 📂 Fichiers, les fichiers d'une même archive sont **regroupés** sous un bloc dépliable 📦 (vignettes, nombre, taille, 🗑️ tout le groupe). Si l'archive contient plusieurs fichiers, une
 liste (cases à cocher, vignette 3D, dossier, taille) permet de choisir ceux à
 importer ; tous sont cochés par défaut, « Aucun / Tout » inverse la sélection.
 

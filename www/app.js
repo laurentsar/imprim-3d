@@ -200,6 +200,43 @@ const extractedMsg = (files, name) => `📦 ${files.length} fichier${files.lengt
 
 // libFilter : n'afficher que les fichiers extraits d'un favori ({ key, name }).
 let libFilter = null;
+// Fichiers extraits d'une même archive regroupés sous un bloc dépliable
+// (clé : favori + nom du ZIP) ; les autres restent à plat. Ordre : le plus
+// récent d'abord, un groupe prenant la date de son fichier le plus récent.
+const libGroupsOpen = new Set();
+const libItemHTML = m => `
+    <div class="item" data-id="${esc(m.id)}">
+      ${m.preview ? `<img src="${esc(m.preview)}" alt="" loading="lazy" data-zoom title="Agrandir">` : `<div class="ph" data-zoom title="Vue 3D">${m.noThumb ? '🧊' : '⏳'}</div>`}
+      <div class="body"><div class="name">${esc(m.name)}</div>
+        <div class="meta">${esc(m.model || '')}${m.model ? ' · ' : ''}${fmtSize(m.size)} · ${new Date(m.date).toLocaleDateString('fr-FR')}</div></div>
+      <div class="acts"><button data-act="open" class="primary">✂️</button><button data-act="del">🗑️</button></div>
+    </div>`;
+function libHTML(all) {
+  if (libFilter) return all.map(libItemHTML).join('');   // déjà filtré sur un favori
+  const rows = [], groups = new Map();
+  for (const m of all) {
+    if (!m.zip) { rows.push({ date: m.date, m }); continue; }
+    const k = (m.fav || '') + '|' + m.zip;
+    let g = groups.get(k);
+    if (!g) { g = { k, date: m.date, files: [], name: m.model || m.zip.replace(/\.zip$/i, ''), zip: m.zip }; groups.set(k, g); rows.push(g); }
+    g.files.push(m);
+    g.date = Math.max(g.date, m.date);
+  }
+  rows.sort((a, b) => b.date - a.date);
+  return rows.map(r => {
+    if (r.m) return libItemHTML(r.m);
+    if (r.files.length === 1) return libItemHTML(r.files[0]);
+    const size = r.files.reduce((t, m) => t + (m.size || 0), 0);
+    const thumbs = r.files.filter(m => m.preview).slice(0, 3).map(m => `<img src="${esc(m.preview)}" alt="">`).join('');
+    return `<details class="zgroup" data-g="${esc(r.k)}"${libGroupsOpen.has(r.k) ? ' open' : ''}>
+      <summary><span class="zthumbs">${thumbs || '<span class="ph">📦</span>'}</span>
+        <span class="body"><span class="name">📦 ${esc(r.name)}</span>
+        <span class="meta">${r.files.length} fichiers · ${fmtSize(size)}${r.name !== r.zip.replace(/\.zip$/i, '') ? ' · ' + esc(r.zip) : ''}</span></span>
+        <button type="button" class="zdel" data-gdel="${esc(r.k)}" title="Supprimer tout le groupe">🗑️</button></summary>
+      ${r.files.map(libItemHTML).join('')}
+    </details>`;
+  }).join('');
+}
 async function renderLibrary() {
   let all = [];
   try { all = (await DB.all()).sort((a, b) => b.date - a.date); } catch (e) { toast('Stockage local indisponible'); }
@@ -208,13 +245,7 @@ async function renderLibrary() {
   $('libFilter').hidden = !libFilter;
   if (libFilter) $('libFilterName').textContent = `📦 ${libFilter.name} · ${all.length} fichier${all.length > 1 ? 's' : ''}`;
   $('libEmpty').hidden = all.length > 0;
-  $('libList').innerHTML = all.map(m => `
-    <div class="item" data-id="${esc(m.id)}">
-      ${m.preview ? `<img src="${esc(m.preview)}" alt="" loading="lazy" data-zoom title="Agrandir">` : `<div class="ph" data-zoom title="Vue 3D">${m.noThumb ? '🧊' : '⏳'}</div>`}
-      <div class="body"><div class="name">${esc(m.name)}</div>
-        <div class="meta">${esc(m.model || '')}${m.model ? ' · ' : ''}${fmtSize(m.size)} · ${new Date(m.date).toLocaleDateString('fr-FR')}</div></div>
-      <div class="acts"><button data-act="open" class="primary">✂️</button><button data-act="del">🗑️</button></div>
-    </div>`).join('');
+  $('libList').innerHTML = libHTML(all);
   makeMissingThumbs(all.filter(m => !m.preview && !m.noThumb));
 }
 
@@ -241,7 +272,24 @@ async function makeMissingThumbs(list) {
   thumbBusy = false;
 }
 $('libFilterOff').addEventListener('click', () => { libFilter = null; renderLibrary(); });
+$('libList').addEventListener('toggle', e => {
+  const d = e.target.closest && e.target.closest('details.zgroup');
+  if (d) { if (d.open) libGroupsOpen.add(d.dataset.g); else libGroupsOpen.delete(d.dataset.g); }
+}, true);
 $('libList').addEventListener('click', async e => {
+  const gd = e.target.closest('[data-gdel]');
+  if (gd) {
+    e.preventDefault(); e.stopPropagation();
+    const k = gd.dataset.gdel;
+    const files = (await DB.all()).filter(m => m.zip && (m.fav || '') + '|' + m.zip === k);
+    if (!files.length || !confirm(`Supprimer les ${files.length} fichiers de cette archive ?`)) return;
+    for (const m of files) await DB.del(m.id);
+    libGroupsOpen.delete(k);
+    renderLibrary();
+    refreshFavCounts();
+    toast(`🗑️ ${files.length} fichiers supprimés`);
+    return;
+  }
   const z = e.target.closest('[data-zoom]');
   if (z) {
     const items = [...$('libList').querySelectorAll('[data-zoom]')];

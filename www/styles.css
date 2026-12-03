@@ -236,3 +236,19 @@ button.ghost { background: transparent; }
   background: rgba(11, 18, 32, .75); border: 1px solid rgba(255, 255, 255, .18); color: #fff; }
 .cat-sel { width: 100%; margin: 0 0 10px; padding: 9px 10px; border-radius: 10px; border: 1px solid var(--line);
   background: var(--panel); color: inherit; font-size: 14px; }
+
+/* Mes fichiers : fichiers d'un même ZIP regroupés */
+.zgroup { border: 1px solid var(--line); border-radius: 12px; margin-bottom: 8px; background: var(--panel); overflow: hidden; }
+.zgroup > summary { display: flex; align-items: center; gap: 10px; padding: 8px 10px; cursor: pointer; list-style: none; }
+.zgroup > summary::-webkit-details-marker { display: none; }
+.zgroup > summary::after { content: '▸'; margin-left: 2px; color: var(--muted); transition: transform .15s; }
+.zgroup[open] > summary::after { transform: rotate(90deg); }
+.zgroup .zthumbs { display: flex; flex: none; }
+.zgroup .zthumbs img, .zgroup .zthumbs .ph { width: 40px; height: 40px; border-radius: 8px; object-fit: cover; border: 2px solid var(--panel); }
+.zgroup .zthumbs img + img { margin-left: -16px; }
+.zgroup .zthumbs .ph { display: flex; align-items: center; justify-content: center; background: var(--panel2); font-size: 20px; }
+.zgroup summary .body { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.zgroup summary .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.zgroup summary .meta { font-size: 12px; color: var(--muted); }
+.zgroup .zdel { flex: none; padding: 6px 9px; }
+.zgroup > .item { margin: 0 8px 8px 22px; }
