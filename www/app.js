@@ -1714,31 +1714,81 @@ function levelInfo() {
 }
 function showLevelInfo() { const t = levelInfo(); if ($('levelInfo')) $('levelInfo').textContent = t; if ($('cfgLevelInfo')) $('cfgLevelInfo').textContent = t; }
 
+// ▶️ Imprimer = tout le processus : prise allumée si besoin, attente du
+// démarrage, connexion d'OctoPrint à l'imprimante (Octo4a rate parfois
+// l'autoconnexion), puis envoi + lancement. Chaque étape s'affiche dans rMsg.
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const prFlags = st => (st && st.printer && st.printer.state && st.printer.state.flags) || null;
+async function readyPrinter(op, step) {
+  let f = prFlags(await op.state().catch(() => null));
+  if (f && (f.printing || f.paused)) throw new Error('une impression est déjà en cours');
+  if (f && f.operational) return;
+  // 1) prise de l'imprimante
+  // Accès à Home Assistant = empreinte (verrou bio.js) : un refus arrête tout.
+  let p = plug();
+  if (p && p.locked) {
+    step('🔐 Empreinte : accès à Home Assistant pour allumer l\'imprimante…');
+    try { await unlockHa(); } catch (e) { throw new Error('accès à Home Assistant refusé (' + e.message + ')'); }
+    p = plug();
+    if (!p || p.locked) throw new Error('accès à Home Assistant non déverrouillé');
+  }
+  if (p && !p.locked) {
+    const on = await p.state().catch(() => null);
+    if (on === false) {
+      if (bioOn()) {
+        step('🔐 Empreinte : confirmer l\'allumage de l\'imprimante…');
+        try { await bio.verify('Allumer l\'imprimante 3D pour imprimer'); } catch (e) { throw new Error('empreinte refusée (' + e.message + ')'); }
+        p = plug();
+        if (!p || p.locked) throw new Error('accès à Home Assistant reverrouillé, réessaie');
+      }
+      step('⏻ Allumage de l\'imprimante…');
+      await p.set(true);
+      refreshPlug();
+      for (let i = 15; i > 0; i--) { step(`⏳ Démarrage de l'imprimante… ${i} s`); await sleep(1000); }
+    }
+  }
+  // 2) connexion OctoPrint ↔ imprimante (2 min au plus, connect relancé toutes les 20 s)
+  const t0 = Date.now();
+  let lastTry = 0;
+  while (Date.now() - t0 < 120000) {
+    f = prFlags(await op.state().catch(() => null));
+    if (f && (f.printing || f.paused)) throw new Error('une impression est déjà en cours');
+    if (f && f.operational) return;
+    if (Date.now() - lastTry > 20000) { lastTry = Date.now(); await op.connect().catch(() => {}); }
+    step(`🔌 Connexion d'OctoPrint à l'imprimante… ${Math.round((Date.now() - t0) / 1000)} s`);
+    await sleep(3000);
+  }
+  throw new Error('l\'imprimante ne répond pas à OctoPrint (alimentation, câble USB du téléphone ?)');
+}
+
+let printBusy = false;
 async function send(print) {
-  if (!A.gcode) return;
+  if (!A.gcode || printBusy) return;
   const op = octo();
   if (!op.ok) { toast('Règle OctoPrint dans ⚙️ Réglages'); return; }
   const msg = $('rMsg');
+  const why = levelDue();
+  if (print && !confirm(`Lancer l'impression de « ${A.name} » (${fmtDur(A.meta.time)}) ?\nPlateau propre et filament ${A.meta.opts.material} chargé ?`
+    + '\n\nL\'appli allume l\'imprimante si besoin, la connecte à OctoPrint, envoie le fichier et lance l\'impression.'
+    + (why ? `\n\n🧭 Nivellement complet du plateau avant l'impression (${why}) : environ 2 min de plus.` : ''))) return;
+  printBusy = true;
+  ['rSend', 'rPrint'].forEach(id => { $(id).disabled = true; });
   try {
-    if (print) {
-      const st = await op.state().catch(() => null);
-      const s = st && st.printer && st.printer.state && st.printer.state.flags;
-      if (!s) { if (!confirm('L\'imprimante n\'est pas connectée à OctoPrint. Envoyer quand même et tenter l\'impression ?')) return; await op.connect().catch(() => {}); }
-      else if (s.printing || s.paused) { toast('Une impression est déjà en cours'); return; }
-    }
-    const why = levelDue();
-    if (print && !confirm(`Lancer l'impression de « ${A.name} » (${fmtDur(A.meta.time)}) ? Plateau propre et filament ${A.meta.opts.material} chargé ?`
-      + (why ? `\n\n🧭 Nivellement complet du plateau avant l'impression (${why}) : environ 2 min de plus.` : ''))) return;
+    if (print) await readyPrinter(op, t => { msg.textContent = t; });
     msg.textContent = '⏳ Envoi à OctoPrint…';
     const name = gcodeName();
     await op.upload(name, withLeveling(A.gcode, why), print);
     // Compteur : seulement pour une impression lancée (un fichier juste envoyé
     // garde le G29 s'il était dû, sans remettre le compteur à zéro).
     if (print) { cfg.mesh = why ? { at: Date.now(), prints: 1 } : { ...(cfg.mesh || {}), prints: ((cfg.mesh && cfg.mesh.prints) || 0) + 1 }; saveCfg(); showLevelInfo(); }
-    msg.textContent = print ? `▶️ Impression lancée : ${name}` : `📤 Envoyé : ${name}`;
+    msg.textContent = print ? `▶️ Impression lancée : ${name} — chauffe puis impression (suivi dans 🖨️ Imprimante)` : `📤 Envoyé : ${name}`;
     toast(print ? '▶️ Impression lancée' : '📤 Envoyé à OctoPrint');
+    if (print) setTimeout(() => refreshPrinter(true), 3000);
   } catch (e) {
-    msg.textContent = '⚠️ ' + e.message;
+    msg.textContent = '⚠️ ' + (print ? 'Impression non lancée : ' : '') + e.message;
+  } finally {
+    printBusy = false;
+    ['rSend', 'rPrint'].forEach(id => { $(id).disabled = false; });
   }
 }
 $('rSend').addEventListener('click', () => send(false));
