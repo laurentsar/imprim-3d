@@ -16,7 +16,9 @@ export class OctoPrint {
     if (this.key) headers['X-Api-Key'] = this.key;
     let r;
     try {
-      r = await fetch(this.url + path, { ...opts, headers });
+      // GET sans délai propre : 12 s max (hors Wi-Fi maison, fetch vers 192.168.x peut pendre des minutes)
+      const signal = opts.signal || ((!opts.method || opts.method === 'GET') && AbortSignal.timeout ? AbortSignal.timeout(12000) : undefined);
+      r = await fetch(this.url + path, { ...opts, headers, signal });
     } catch (e) {
       throw new Error('OctoPrint injoignable (' + this.url + ') : téléphone sur le Wi-Fi de la maison ?');
     }

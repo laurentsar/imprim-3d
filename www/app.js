@@ -20,6 +20,13 @@ const cfg = Object.assign({
   plugType: 'ha', plugEntity: 'switch.prise_imprimante_3d',
   slice: { ...DEFAULT_OPTS },
 }, (() => { try { return JSON.parse(localStorage.getItem(CFG_KEY)) || {}; } catch (e) { return {}; } })());
+// Réparation : prise « Tasmota » sans adresse (choix fait par erreur dans ⚙️) =
+// aucune prise pilotable → retour à la prise Home Assistant par défaut.
+if (cfg.plugType === 'tasmota' && !String(cfg.plugUrl || '').trim()) {
+  cfg.plugType = 'ha';
+  if (!String(cfg.plugEntity || '').trim()) cfg.plugEntity = 'switch.prise_imprimante_3d';
+  try { localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); } catch (e) { /* rien */ }
+}
 const saveCfg = () => { try { localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); } catch (e) { /* stockage indisponible */ } };
 const octo = () => new OctoPrint(cfg.octoUrl, cfg.octoKey);
 
@@ -1720,42 +1727,55 @@ function showLevelInfo() { const t = levelInfo(); if ($('levelInfo')) $('levelIn
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const prFlags = st => (st && st.printer && st.printer.state && st.printer.state.flags) || null;
 async function readyPrinter(op, step) {
-  let f = prFlags(await op.state().catch(() => null));
+  // 0) OctoPrint joignable ? (téléphone hors Wi-Fi maison = échec immédiat, pas 2 min d'attente)
+  step('🔎 Contact avec OctoPrint…');
+  let st;
+  try { st = await op.state(); } catch (e) {
+    if (e.status) throw e;   // OctoPrint répond mais refuse (clé API…)
+    throw new Error('OctoPrint injoignable (' + cfg.octoUrl + ') : le téléphone n\'est pas sur le Wi-Fi de la maison ? Hors de chez toi, active le VPN WireGuard puis ▶️ Relancer');
+  }
+  let f = prFlags(st);
   if (f && (f.printing || f.paused)) throw new Error('une impression est déjà en cours');
-  if (f && f.operational) return;
-  // 1) prise de l'imprimante
+  // 1) prise de l'imprimante — vérifiée MÊME si OctoPrint dit « Operational » :
+  // le câble USB du téléphone alimente la carte, l'imprimante semble prête
+  // alors que le secteur (chauffe, moteurs) est coupé.
   // Accès à Home Assistant = empreinte (verrou bio.js) : un refus arrête tout.
   let p = plug();
+  if (!p && cfg.plugType) throw new Error('prise de l\'imprimante non réglée : ⚙️ Réglages › Prise (' + plugMissing() + ')');
   if (p && p.locked) {
     step('🔐 Empreinte : accès à Home Assistant pour allumer l\'imprimante…');
     try { await unlockHa(); } catch (e) { throw new Error('accès à Home Assistant refusé (' + e.message + ')'); }
     p = plug();
     if (!p || p.locked) throw new Error('accès à Home Assistant non déverrouillé');
   }
-  if (!p && cfg.plugType) step('⚠️ Prise de l\'imprimante non réglée (⚙️ Réglages) : allume-la à la main…');
-  if (p && !p.locked) {
+  if (p) {
     let on = null;
-    try { on = await p.state(); } catch (e) { step('⚠️ État de la prise illisible (' + e.message + ') : tentative d\'allumage…'); }
-    // éteinte OU état inconnu : on allume (sans effet si déjà allumée)
+    try { on = await p.state(); } catch (e) {
+      throw new Error('Home Assistant injoignable pour la prise (' + e.message + ')');
+    }
     if (on !== true) {
       step('⏻ Allumage de l\'imprimante…');
       try { await p.set(true); } catch (e) { throw new Error('prise non allumée (' + e.message + ')'); }
       refreshPlug();
       for (let i = 15; i > 0; i--) { step(`⏳ Démarrage de l'imprimante… ${i} s`); await sleep(1000); }
+      f = null;   // carte relancée par le secteur : connexion à revérifier
     }
   }
+  if (f && f.operational) return;
   // 2) connexion OctoPrint ↔ imprimante (2 min au plus, connect relancé toutes les 20 s)
   const t0 = Date.now();
   let lastTry = 0;
   while (Date.now() - t0 < 120000) {
-    f = prFlags(await op.state().catch(() => null));
+    let s2;
+    try { s2 = await op.state(); } catch (e) { throw new Error('OctoPrint ne répond plus (Wi-Fi ?)'); }
+    f = prFlags(s2);
     if (f && (f.printing || f.paused)) throw new Error('une impression est déjà en cours');
     if (f && f.operational) return;
     if (Date.now() - lastTry > 20000) { lastTry = Date.now(); await op.connect().catch(() => {}); }
     step(`🔌 Connexion d'OctoPrint à l'imprimante… ${Math.round((Date.now() - t0) / 1000)} s`);
     await sleep(3000);
   }
-  throw new Error('l\'imprimante ne répond pas à OctoPrint (alimentation, câble USB du téléphone ?)');
+  throw new Error('l\'imprimante ne répond pas à OctoPrint (prise allumée ? câble USB du téléphone ?)');
 }
 
 // ---- impression non lancée : sauvegarde du G-code (base locale à part) ----

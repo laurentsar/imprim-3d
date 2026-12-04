@@ -19,7 +19,7 @@ export const haUrl = c => String(c.haUrl || haBackup().url || '').trim().replace
 
 async function getJson(url, opts, what) {
   let r;
-  try { r = await fetch(url, opts); } catch (e) { throw new Error(what + ' injoignable : téléphone sur le Wi-Fi de la maison ?'); }
+  try { r = await fetch(url, { ...opts, signal: opts.signal || (AbortSignal.timeout ? AbortSignal.timeout(12000) : undefined) }); } catch (e) { throw new Error(what + ' injoignable : téléphone sur le Wi-Fi de la maison ?'); }
   if (r.status === 401 || r.status === 403) throw new Error(what + ' : accès refusé (jeton / clé ?)');
   if (r.status === 404) throw new Error(what + ' : introuvable (entité ou plugin absent ?)');
   if (!r.ok) throw new Error(what + ' : HTTP ' + r.status);
