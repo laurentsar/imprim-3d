@@ -330,3 +330,71 @@ export function rotateWorld(rot, axis, deg) {
   else { c = 0; a = Math.atan2(-M[1][2], M[1][1]); }
   return [snap(d(a)), snap(d(b)), snap(d(c))];
 }
+
+// Rotation (après rot) qui pose sur le plateau la face de normale n = {x, y, z}
+// (repère plateau) : Z pour amener n dans le plan XZ, Y pour la pointer vers le
+// bas, puis Z inverse (l'orientation sur le plateau est gardée).
+export function rotFaceDown(rot, n) {
+  const phi = -Math.atan2(n.y, n.x) * 180 / Math.PI;
+  const alpha = Math.atan2(Math.hypot(n.x, n.y), n.z) * 180 / Math.PI;
+  let r = rotateWorld(rot, 2, phi);
+  r = rotateWorld(r, 1, 180 - alpha);
+  return rotateWorld(r, 2, -phi);
+}
+
+// Analyse d'une pièce posée (sortie de prepare) : surface en surplomb à
+// soutenir (> 50° de la verticale, comme support_angle), surface d'appui sur le
+// plateau, hauteur, surface totale (mm², mm).
+export function analyze(t) {
+  const lim = Math.sin(50 * Math.PI / 180);
+  let overhang = 0, contact = 0, total = 0, h = 0;
+  for (let i = 2; i < t.length; i += 3) if (t[i] > h) h = t[i];
+  for (let i = 0; i < t.length; i += 9) {
+    const ax = t[i + 3] - t[i], ay = t[i + 4] - t[i + 1], az = t[i + 5] - t[i + 2];
+    const bx = t[i + 6] - t[i], by = t[i + 7] - t[i + 1], bz = t[i + 8] - t[i + 2];
+    const nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+    const len = Math.hypot(nx, ny, nz);
+    if (!len) continue;
+    const a = len / 2, down = -nz / len;
+    total += a;
+    const zmin = Math.min(t[i + 2], t[i + 5], t[i + 8]), zmax = Math.max(t[i + 2], t[i + 5], t[i + 8]);
+    if (down > 0.99 && zmax < 0.3) contact += a;
+    else if (down > lim && zmin > 0.3) overhang += a;
+  }
+  return { overhang, contact, height: h, total };
+}
+
+// Orientation automatique (comme « Auto-orienter » de PrusaSlicer / Bambu) :
+// essaie les grandes faces planes et les 6 axes posés sur le plateau ; score =
+// surplombs d'abord, puis hauteur, puis surface d'appui. Renvoie les candidats
+// triés [{ rot, score, a: analyze }], le meilleur en tête.
+export function autoOrient(raw, { max = 18 } = {}) {
+  // regroupe les normales (≈ 5°) en cumulant la surface
+  const groups = [];
+  for (let i = 0; i < raw.length; i += 9) {
+    const ax = raw[i + 3] - raw[i], ay = raw[i + 4] - raw[i + 1], az = raw[i + 5] - raw[i + 2];
+    const bx = raw[i + 6] - raw[i], by = raw[i + 7] - raw[i + 1], bz = raw[i + 8] - raw[i + 2];
+    const nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+    const len = Math.hypot(nx, ny, nz);
+    if (!len) continue;
+    const x = nx / len, y = ny / len, z = nz / len;
+    let g = groups.find(q => q.x * x + q.y * y + q.z * z > 0.996);
+    if (!g) { if (groups.length > 400) continue; g = { x, y, z, a: 0 }; groups.push(g); }
+    g.a += len / 2;
+  }
+  groups.sort((p, q) => q.a - p.a);
+  const cands = groups.slice(0, max - 6).map(g => ({ x: g.x, y: g.y, z: g.z }));
+  for (const n of [[0, 0, -1], [0, 0, 1], [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0]])
+    if (!cands.some(c => c.x * n[0] + c.y * n[1] + c.z * n[2] > 0.996)) cands.push({ x: n[0], y: n[1], z: n[2] });
+  const out = [];
+  for (const n of cands) {
+    const rot = rotFaceDown([0, 0, 0], n);
+    const a = analyze(prepare(raw, { rot }));
+    const S = Math.max(1, a.total), L = Math.sqrt(S);
+    const score = a.overhang / S * 100 + a.height / L * 4 - Math.min(a.contact / S, 0.3) * 30;
+    out.push({ rot, score, a });
+  }
+  out.sort((p, q) => p.score - q.score);
+  // écarte les doublons (même pose à une rotation sur le plateau près)
+  return out.filter((c, i) => !out.slice(0, i).some(d => Math.abs(d.a.height - c.a.height) < 0.05 && Math.abs(d.a.overhang - c.a.overhang) < 1));
+}

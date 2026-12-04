@@ -286,3 +286,15 @@ button.ghost { background: transparent; }
 .viewer-over.on { opacity: 1; border-color: #ef4444; }
 .over-hint { margin: 6px 2px 0; text-align: center; color: #fca5a5; }
 .over-hint .linkish { font-size: inherit; }
+.viewer-auto { top: 200px; }
+.layer-ctl { position: absolute; left: 8px; right: 8px; bottom: 8px; padding: 8px 10px; border-radius: 12px;
+  background: rgba(11, 18, 32, .85); border: 1px solid rgba(255, 255, 255, .15); }
+.layer-ctl input { width: 100%; }
+.layer-leg { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 11px; color: #cbd5e1; }
+.layer-leg i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+#aCmpBtn, #rLayersBtn { margin-top: 8px; }
+.cmp { margin-top: 8px; }
+.cmp-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); }
+.cmp-row > div:first-child { flex: 1; display: flex; flex-direction: column; }
+.cmp-v { display: flex; flex-direction: column; align-items: flex-end; }
+.cmp-row.best .cmp-v b { color: var(--ok, #22c55e); }

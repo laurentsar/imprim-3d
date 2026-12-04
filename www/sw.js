@@ -1,9 +1,9 @@
 /* Imprim 3D — service worker (version web uniquement). Cache l'app shell, y
    compris le trancheur (4 Mo) : il tranche hors ligne. Les API (Printables,
    Thingiverse, MakerWorld, OctoPrint, GitHub) ne sont jamais mises en cache. */
-const CACHE = 'imprim-3d-v1.25';
+const CACHE = 'imprim-3d-v1.26';
 const SHELL = [
-  'index.html', 'styles.css', 'app.js', 'sources.js', 'mesh.js', 'viewer.js',
+  'index.html', 'styles.css', 'app.js', 'sources.js', 'mesh.js', 'viewer.js', 'gcode-preview.js',
   'octoprint.js', 'plug.js', 'bio.js', 'slicer-settings.js', 'lithophane.js', 'thumb.js', 'update-check.js', 'autobackup.js',
   'manifest.webmanifest', 'img/icon-192.png', 'img/icon-512.png',
   'vendor/jszip.min.js', 'vendor/three/three.module.min.js', 'vendor/three/OrbitControls.js',

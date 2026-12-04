@@ -59,6 +59,7 @@ export class Viewer {
 
   // tris : Float32Array déjà centré/posé (cf. mesh.prepare)
   show(tris, tooBig = false) {
+    this.hideLayers();
     if (this.mesh) {
       this.scene.remove(this.mesh);
       this.mesh.geometry.dispose();
@@ -98,7 +99,7 @@ export class Viewer {
       return new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     };
     const pick = e => {
-      if (!this._gz.on || !this._gz.group) return null;
+      if (!this._gz.on || !this._gz.group || this._layers) return null;
       this._ray.setFromCamera(ndc(e), this.camera);
       // les pointes passent avant l'anneau (elles le chevauchent)
       const hs = this._ray.intersectObjects(this._gz.hits, false);
@@ -164,7 +165,7 @@ export class Viewer {
       if (Math.hypot(e.clientX - dn.x, e.clientY - dn.y) > 8) return;
       const u = pick(e);
       // mode « poser sur une face » : la face touchée part sur le plateau
-      if (this._faceCb && !(u && u.axis != null) && this.mesh) {
+      if (this._faceCb && !(u && u.axis != null) && this.mesh && !this._layers) {
         this._ray.setFromCamera(ndc(e), this.camera);
         const h = this._ray.intersectObject(this.mesh, false)[0];
         if (h && h.face) { this._keep = true; const cb = this._faceCb; this._faceCb = null; cb(h.face.normal.clone()); }
@@ -286,6 +287,33 @@ export class Viewer {
     }
     this.overhangArea = area;
     return col;
+  }
+
+  // ---------- aperçu des couches du G-code ----------
+  showLayers(d) {
+    this.hideLayers();
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(d.pos, 3));
+    g.setAttribute('color', new THREE.BufferAttribute(d.col, 3));
+    this._layers = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ vertexColors: true }));
+    this._layersData = d;
+    this.scene.add(this._layers);
+    if (this.mesh) this.mesh.visible = false;
+    if (this._gz && this._gz.group) this._gz.group.visible = false;
+    this.setLayer(d.layerEnd.length - 1);
+  }
+  setLayer(k) {
+    if (!this._layers) return;
+    const d = this._layersData;
+    this._layers.geometry.setDrawRange(0, d.layerEnd[Math.max(0, Math.min(k, d.layerEnd.length - 1))] || 0);
+  }
+  hideLayers() {
+    if (!this._layers) return;
+    this.scene.remove(this._layers);
+    this._layers.geometry.dispose(); this._layers.material.dispose();
+    this._layers = null; this._layersData = null;
+    if (this.mesh) this.mesh.visible = true;
+    if (this._gz && this._gz.group) this._gz.group.visible = this._gz.on;
   }
 
   resize() {

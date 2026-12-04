@@ -243,9 +243,14 @@
       <span></span>
     </div>
     <div class="sheet-body">
-      <div class="viewer-wrap"><div id="viewer" class="viewer"></div><button id="aFull" class="viewer-full" title="Vue 3D plein écran">⛶</button><button id="aGizmo" class="viewer-full viewer-gizmo" title="Afficher / masquer les flèches de rotation">🎯</button><button id="aFace" class="viewer-full viewer-face" title="Poser sur une face : touche une face de la pièce">📐</button><button id="aOverBtn" class="viewer-full viewer-over" title="Surplombs en rouge (zones à soutenir)">🟥</button></div>
+      <div class="viewer-wrap"><div id="viewer" class="viewer"></div><button id="aFull" class="viewer-full" title="Vue 3D plein écran">⛶</button><button id="aGizmo" class="viewer-full viewer-gizmo" title="Afficher / masquer les flèches de rotation">🎯</button><button id="aFace" class="viewer-full viewer-face" title="Poser sur une face : touche une face de la pièce">📐</button><button id="aOverBtn" class="viewer-full viewer-over" title="Surplombs en rouge (zones à soutenir)">🟥</button><button id="aAuto" class="viewer-full viewer-auto" title="Auto-orienter : moins de surplombs, moins haut">🧭</button>
+        <div id="aLayers" class="layer-ctl" hidden>
+          <div class="row between"><b id="aLayerV" class="small"></b><button type="button" id="aLayerX" class="linkish small">✕ Fermer</button></div>
+          <input id="aLayerR" type="range" min="0" max="0" step="1" value="0" />
+          <div id="aLayerLeg" class="layer-leg"></div>
+        </div></div>
       <p id="aOver" class="small over-hint" hidden></p>
-      <p class="small muted gizmo-help">🎯 Flèches sur la pièce : <b style="color:#ef4444">rouge</b> / <b style="color:#22c55e">verte</b> = basculer de 90°, <b style="color:#3b82f6">bleue</b> = pivoter de 15° (ou glisser l'anneau bleu). 📐 puis touche une face = la poser sur le plateau. 🟥 Rouge = surplomb à soutenir. Le tranchage prend la pièce telle qu'affichée.</p>
+      <p class="small muted gizmo-help">🎯 Flèches sur la pièce : <b style="color:#ef4444">rouge</b> / <b style="color:#22c55e">verte</b> = basculer de 90°, <b style="color:#3b82f6">bleue</b> = pivoter de 15° (ou glisser l'anneau bleu). 📐 puis touche une face = la poser sur le plateau. 🟥 Rouge = surplomb à soutenir. 🧭 = orientation auto. Le tranchage prend la pièce telle qu'affichée.</p>
       <div id="aSize" class="size"></div>
       <div class="row between copies">
         <span>🧩 Copies sur le plateau</span>
@@ -261,6 +266,7 @@
           <button data-rot="1">↻ Y</button>
           <button data-rot="2">↻ Z</button>
           <button id="aFlat" title="Poser la plus grande face sur le plateau">⬇️ À plat</button>
+          <button id="aAuto2" title="Auto-orienter">🧭 Auto</button>
           <button id="aReset">↺</button>
         </div>
         <label class="fld">Rotation sur le plateau <b id="aRotZV">0°</b><input id="aRotZ" type="range" min="-180" max="180" step="1" value="0" /></label>
@@ -302,6 +308,8 @@
       </div>
 
       <button id="aSlice" class="primary wide big">✂️ Trancher</button>
+      <button id="aCmpBtn" type="button" class="wide">⚖️ Comparer 3 orientations (durée, filament)</button>
+      <div id="aCmp" class="card cmp" hidden></div>
       <div id="aProg" class="prog" hidden><div class="bar"><i id="aBar"></i></div><span id="aProgTxt"></span></div>
       <div id="aResult" class="card result" hidden>
         <div class="temps">
@@ -314,6 +322,7 @@
           <button id="rPrint" class="primary">▶️ Imprimer</button>
           <button id="rSave">💾 G-code</button>
         </div>
+        <button id="rLayersBtn" type="button" class="wide">🍰 Aperçu des couches</button>
         <p id="rMsg" class="small muted"></p>
       </div>
     </div>

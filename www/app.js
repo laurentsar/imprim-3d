@@ -1,7 +1,7 @@
 // Imprim 3D — modèles (Printables / Thingiverse / MakerWorld / liens) → aperçu 3D
 // → tranchage CuraEngine (WASM) profil Ender 3 → envoi OctoPrint.
 import { SOURCES, allSources, parseLink, downloadModel } from './sources.js';
-import { loadModel, prepare, bounds, bestFlatRotation, toBinarySTL, concat, isZip, extractZip, modelAxis, zipReadme, rotateWorld } from './mesh.js';
+import { loadModel, prepare, bounds, bestFlatRotation, toBinarySTL, concat, isZip, extractZip, modelAxis, zipReadme, rotateWorld, rotFaceDown, analyze, autoOrient } from './mesh.js';
 import { curaSettings, filamentGrams, MATERIALS, QUALITIES, DEFAULT_OPTS } from './slicer-settings.js';
 import { OctoPrint } from './octoprint.js';
 import { makePlug, haBackup } from './plug.js';
@@ -1329,11 +1329,14 @@ function updateMesh() {
   A.maxCopiesAny = cfg.copyAutoRot !== false ? Math.max(L.max, maxAny ?? (A.tris ? bestCopyAngle(A.tris, 1e6).max : 1)) : L.max;
   if (A.copies > 1) $('aSize').textContent += ` · 🧩 ×${A.copies}`;
   showCopies();
+  A.ana = analyze(A.tris);   // une pièce : surplombs, appui, hauteur
+  hideLayers();
   if (A.viewer) {
     A.viewer.overhang = cfg.overhang !== false;
     A.viewer.show(A.plate, big);
-    showOverhang();
   }
+  showOverhang();
+  $('aCmp').hidden = true;
   A.gcode = null;
   $('aResult').hidden = true;
 }
@@ -1377,12 +1380,7 @@ document.querySelectorAll('[data-rotz]').forEach(b => b.addEventListener('click'
 // la met à plat sur le plateau. Rotation monde : Z pour amener la normale dans le
 // plan XZ, Y pour la pointer vers le bas, puis Z inverse (garde l'orientation).
 function faceDown(n) {
-  const phi = -Math.atan2(n.y, n.x) * 180 / Math.PI;
-  const alpha = Math.atan2(Math.hypot(n.x, n.y), n.z) * 180 / Math.PI;
-  let r = rotateWorld(A.rot, 2, phi);
-  r = rotateWorld(r, 1, 180 - alpha);
-  r = rotateWorld(r, 2, -phi);
-  A.rot = r;
+  A.rot = rotFaceDown(A.rot, n);
   A.rot[2] = normDeg(A.rot[2]);
 }
 $('aFace').addEventListener('click', () => {
@@ -1399,17 +1397,64 @@ $('aFace').addEventListener('click', () => {
   });
 });
 // Surplombs en rouge : surface à soutenir (pour une copie) et conseil de supports.
-function showOverhang() {
-  const el = $('aOver');
-  const a = cfg.overhang !== false && A.viewer ? (A.viewer.overhangArea || 0) / (A.copies || 1) : 0;
-  el.hidden = a < 20;   // < 0,2 cm² : négligeable
-  if (el.hidden) return;
-  const sup = (cfg.slice && cfg.slice.support) || 'none';
-  el.innerHTML = `🟥 Surplombs : ${(a / 100).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} cm² à soutenir` +
-    (sup === 'none' ? ' — <button type="button" class="linkish" id="aOverSup">activer les supports</button> ou tourne la pièce (📐)' : ' · supports activés ✓');
-  const b = $('aOverSup');
-  if (b) b.onclick = () => { $('sSupport').value = 'buildplate'; $('sSupport').dispatchEvent(new Event('change')); showOverhang(); toast('🧱 Supports depuis le plateau activés', 2500); };
+// + conseil de bordure (brim) si la base est petite pour la hauteur, comme
+// les avertissements d'adhérence des trancheurs.
+const cm2 = a => (a / 100).toLocaleString('fr-FR', { maximumFractionDigits: 1 });
+function needBrim(a) {
+  if (!a || a.height < 10) return false;
+  return a.contact < 150 || a.height / Math.sqrt(Math.max(a.contact, 1)) > 2.5;
 }
+function setSliceOpt(id, v, msg) {
+  $(id).value = v; $(id).dispatchEvent(new Event('change')); showOverhang(); toast(msg, 2500);
+}
+function showOverhang() {
+  const el = $('aOver'), a = A.ana, lines = [];
+  const sl = cfg.slice || {};
+  if (a && cfg.overhang !== false && a.overhang >= 20) {   // < 0,2 cm² : négligeable
+    lines.push(`🟥 Surplombs : ${cm2(a.overhang)} cm² à soutenir` + ((sl.support || 'none') === 'none'
+      ? ' — <button type="button" class="linkish" data-fix="sup">activer les supports</button> ou <button type="button" class="linkish" data-fix="auto">🧭 auto-orienter</button>'
+      : ' · supports activés ✓'));
+  }
+  if (a && needBrim(a)) {
+    lines.push(`🧲 Petite base (${cm2(a.contact)} cm² pour ${a.height.toFixed(0)} mm de haut) : risque de décollement` + (sl.adhesion !== 'brim'
+      ? ' — <button type="button" class="linkish" data-fix="brim">mettre une bordure (brim)</button>'
+      : ' · bordure activée ✓'));
+  }
+  el.hidden = !lines.length;
+  el.innerHTML = lines.join('<br>');
+  el.querySelectorAll('[data-fix]').forEach(b => b.onclick = () => {
+    const f = b.dataset.fix;
+    if (f === 'sup') setSliceOpt('sSupport', 'buildplate', '🧱 Supports depuis le plateau activés');
+    else if (f === 'brim') setSliceOpt('sAdhesion', 'brim', '🧲 Bordure (brim) activée');
+    else doAutoOrient();
+  });
+}
+$('sAdhesion').addEventListener('change', () => setTimeout(showOverhang));
+
+// 🧭 Auto-orienter (comme PrusaSlicer / Bambu Studio) : moins de surplombs,
+// puis moins haut, puis meilleure base.
+function orientCands() {
+  const raw = currentRaw();
+  const lim = bedLim();
+  return autoOrient(raw).map(c => {
+    const tris = prepare(raw, { rot: c.rot, scale: A.scale });
+    const sz = bounds(tris).size;
+    return { ...c, tris, fits: sz.every((d, k) => d <= lim[k] + 0.05), a: analyze(tris) };
+  }).filter(c => c.fits);
+}
+function doAutoOrient() {
+  if (!A.tris) return;
+  const best = orientCands()[0];
+  if (!best) { toast('🧭 Aucune orientation ne tient sur le plateau à cette taille', 3500); return; }
+  const before = A.ana;
+  A.rot = [...best.rot]; A.rot[2] = normDeg(A.rot[2]);
+  if (A.viewer) A.viewer._keep = false;
+  updateMesh();
+  toast(`🧭 Orientée : ${A.ana.height.toFixed(0)} mm de haut, ${A.ana.overhang >= 20 ? cm2(A.ana.overhang) + ' cm² de surplombs' : 'sans surplomb'}` +
+    (before && before.overhang >= 20 && A.ana.overhang < before.overhang ? ` (avant ${cm2(before.overhang)} cm²)` : ''), 4000);
+}
+$('aAuto').addEventListener('click', doAutoOrient);
+$('aAuto2').addEventListener('click', doAutoOrient);
 $('aOverBtn').addEventListener('click', () => {
   cfg.overhang = cfg.overhang === false; saveCfg();
   $('aOverBtn').classList.toggle('on', cfg.overhang);
@@ -1417,6 +1462,10 @@ $('aOverBtn').addEventListener('click', () => {
   if (A.tris) updateMesh();
 });
 $('sSupport').addEventListener('change', () => setTimeout(showOverhang));
+$('aCmpBtn').addEventListener('click', compareOrients);
+$('rLayersBtn').addEventListener('click', () => (layerData ? hideLayers() : showLayers()));
+$('aLayerR').addEventListener('input', () => setLayerUI(+$('aLayerR').value));
+$('aLayerX').addEventListener('click', hideLayers);
 $('aGizmo').addEventListener('click', () => {
   cfg.gizmo = cfg.gizmo === false; saveCfg();
   $('aGizmo').classList.toggle('on', cfg.gizmo);
@@ -1489,6 +1538,103 @@ $('sInfill').addEventListener('change', () => { readSliceForm(); A.gcode = null;
 loadSliceForm();
 
 let curaMod = null, enderDef = null;
+// Tranche des triangles avec les réglages opts ; onProg(%) pendant le calcul.
+async function runSlice(tris, opts, onProg) {
+  if (!curaMod) curaMod = await import('./vendor/cura-wasm.es.js');
+  if (!enderDef) enderDef = await (await fetch('vendor/ender3.def.json')).json();
+  const { overrides, layerHeight } = curaSettings(opts);
+  const slicer = new curaMod.CuraWASM({ definition: JSON.parse(JSON.stringify(enderDef)), overrides, transfer: true, verbose: false });
+  try {
+    if (onProg) slicer.on('progress', onProg);
+    const { gcode, metadata } = await slicer.slice(toBinarySTL(tris), 'stl');
+    return { g: new TextDecoder().decode(gcode), metadata, layerHeight };
+  } finally {
+    slicer.destroy().catch(() => {});
+  }
+}
+
+// ⚖️ Comparer : l'orientation actuelle et les 2 meilleures orientations auto,
+// tranchées pour de vrai (1 pièce) → durée, filament, hauteur, surplombs.
+async function compareOrients() {
+  if (!A.tris || A.comparing) return;
+  const base = readSliceForm();
+  const same = (p, q) => Math.abs(p.height - q.height) < 0.05 && Math.abs(p.overhang - q.overhang) < 1;
+  const list = [{ label: 'Actuelle', rot: [...A.rot], tris: A.tris, a: A.ana }];
+  for (const c of orientCands()) {
+    if (list.length >= 3) break;
+    if (!list.some(l => same(l.a, c.a))) list.push({ label: '🧭 Auto ' + list.length, rot: c.rot, tris: c.tris, a: c.a });
+  }
+  if (list.length < 2) { toast('⚖️ Pas d\'autre orientation intéressante', 3000); return; }
+  A.comparing = true;
+  $('aCmpBtn').disabled = $('aSlice').disabled = true;
+  $('aProg').hidden = false;
+  const box = $('aCmp');
+  box.hidden = true;
+  try {
+    for (const [i, l] of list.entries()) {
+      // surplombs sans supports demandés → supports ajoutés pour comparer honnêtement
+      l.sup = base.support === 'none' && l.a.overhang >= 20;
+      const opts = { ...base, support: l.sup ? 'buildplate' : base.support };
+      $('aProgTxt').textContent = `Comparaison ${i + 1}/${list.length}…`;
+      const r = await runSlice(l.tris, opts, p => {
+        $('aBar').style.width = ((i + p / 100) / list.length * 100).toFixed(0) + '%';
+        $('aProgTxt').textContent = `Comparaison ${i + 1}/${list.length} · ${p.toFixed(0)} %`;
+      });
+      l.time = r.metadata.printTime; l.grams = filamentGrams(r.metadata.filamentUsage, opts.material);
+    }
+    const bestT = Math.min(...list.map(l => l.time));
+    box.innerHTML = '<b>⚖️ Comparaison (1 pièce)</b>' + list.map((l, i) => `
+      <div class="cmp-row${l.time === bestT ? ' best' : ''}">
+        <div><b>${l.label}</b><span class="small muted">${l.a.height.toFixed(0)} mm de haut · ${l.a.overhang >= 20 ? cm2(l.a.overhang) + ' cm² surplombs' : 'sans surplomb'}${l.sup ? ' · + supports' : ''}</span></div>
+        <div class="cmp-v"><b>${fmtDur(l.time)}</b><span class="small">${l.grams.toFixed(1)} g</span></div>
+        ${i ? `<button type="button" data-cmp="${i}">Choisir</button>` : '<span class="small muted">actuelle</span>'}
+      </div>`).join('');
+    box.hidden = false;
+    box.querySelectorAll('[data-cmp]').forEach(b => b.onclick = () => {
+      const l = list[+b.dataset.cmp];
+      A.rot = [...l.rot]; A.rot[2] = normDeg(A.rot[2]);
+      if (l.sup) { $('sSupport').value = 'buildplate'; readSliceForm(); }
+      updateMesh();
+      toast(`✅ ${l.label} choisie` + (l.sup ? ' (supports activés)' : ''), 2500);
+    });
+    box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  } catch (e) {
+    toast('⚠️ Comparaison : ' + (e.message || e), 6000);
+  } finally {
+    A.comparing = false;
+    $('aCmpBtn').disabled = false; $('aSlice').disabled = !!$('aSize').classList.contains('bad');
+    $('aProg').hidden = true;
+  }
+}
+
+// 🍰 Aperçu des couches du G-code tranché (curseur de couche).
+let layerData = null, gcodePrev = null;
+async function showLayers() {
+  if (!A.gcode || !A.viewer) return;
+  if (!gcodePrev) gcodePrev = await import('./gcode-preview.js');
+  layerData = gcodePrev.parseGcode(A.gcode, cfg.bed);
+  if (!layerData.layerEnd.length) { layerData = null; toast('Aucune couche lisible dans le G-code', 3000); return; }
+  A.viewer.showLayers(layerData);
+  const n = layerData.layerEnd.length;
+  $('aLayerR').max = n - 1; $('aLayerR').value = n - 1;
+  $('aLayerLeg').innerHTML = gcodePrev.LEGEND.map(([t, c]) => `<span><i style="background:${c}"></i>${t}</span>`).join('');
+  $('aLayers').hidden = false;
+  $('rLayersBtn').textContent = '🧊 Revenir à la pièce';
+  setLayerUI(n - 1);
+  $('viewer').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+function setLayerUI(k) {
+  if (!layerData) return;
+  A.viewer.setLayer(k);
+  $('aLayerV').textContent = `Couche ${k + 1} / ${layerData.layerEnd.length} · ${layerData.layerZ[k].toFixed(2)} mm`;
+}
+function hideLayers() {
+  if (A.viewer) A.viewer.hideLayers();
+  layerData = null;
+  $('aLayers').hidden = true;
+  $('rLayersBtn').textContent = '🍰 Aperçu des couches';
+}
+
 async function slice() {
   if (!A.tris) return;
   const opts = readSliceForm();
@@ -1498,19 +1644,14 @@ async function slice() {
   $('aBar').style.width = '0%';
   $('aProgTxt').textContent = 'Chargement du trancheur…';
   const t0 = Date.now();
-  let slicer = null;
+  hideLayers();
   try {
-    if (!curaMod) curaMod = await import('./vendor/cura-wasm.es.js');
-    if (!enderDef) enderDef = await (await fetch('vendor/ender3.def.json')).json();
-    const { overrides, layerHeight } = curaSettings(opts);
-    slicer = new curaMod.CuraWASM({ definition: JSON.parse(JSON.stringify(enderDef)), overrides, transfer: true, verbose: false });
-    slicer.on('progress', p => {
+    const r = await runSlice(A.plate || A.tris, opts, p => {   // toutes les copies
       $('aBar').style.width = p.toFixed(0) + '%';
       $('aProgTxt').textContent = `Tranchage… ${p.toFixed(0)} %`;
     });
-    $('aProgTxt').textContent = 'Tranchage…';
-    const { gcode, metadata } = await slicer.slice(toBinarySTL(A.plate || A.tris), 'stl');   // toutes les copies
-    let g = new TextDecoder().decode(gcode);
+    const { metadata, layerHeight } = r;
+    let g = r.g;
     const grams = filamentGrams(metadata.filamentUsage, opts.material);
     // En-tête : CuraEngine laisse des valeurs factices que le Cura de bureau remplace.
     g = g.replace(/^;TIME:\d+/m, ';TIME:' + Math.round(metadata.printTime))
@@ -1527,7 +1668,6 @@ async function slice() {
   } catch (e) {
     toast('⚠️ Tranchage : ' + (e.message || e), 6000);
   } finally {
-    if (slicer) slicer.destroy().catch(() => {});
     $('aProg').hidden = true;
     $('aSlice').disabled = false;
   }
