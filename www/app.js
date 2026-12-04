@@ -4,7 +4,7 @@ import { SOURCES, allSources, parseLink, downloadModel } from './sources.js';
 import { loadModel, prepare, bounds, bestFlatRotation, toBinarySTL, concat, isZip, extractZip, modelAxis, zipReadme, rotateWorld, rotFaceDown, analyze, autoOrient } from './mesh.js';
 import { curaSettings, filamentGrams, MATERIALS, QUALITIES, DEFAULT_OPTS } from './slicer-settings.js';
 import { OctoPrint } from './octoprint.js';
-import { makePlug, haBackup } from './plug.js';
+import { makePlug, haBackup, haUrl } from './plug.js';
 import * as bio from './bio.js';
 
 const $ = id => document.getElementById(id);
@@ -1751,7 +1751,7 @@ async function readyPrinter(op, step) {
   if (p) {
     let on = null;
     try { on = await p.state(); } catch (e) {
-      throw new Error('Home Assistant injoignable pour la prise (' + e.message + ')');
+      throw new Error('prise de l\'imprimante : ' + e.message);
     }
     if (on !== true) {
       step('⏻ Allumage de l\'imprimante…');
@@ -2237,6 +2237,36 @@ $('cfgHaBio').addEventListener('change', async () => {
     saveCfg();
   } catch (e) { m.textContent = '⚠️ ' + e.message; }
   loadCfgForm(); refreshPlug();
+});
+// Liste des switch / light / input_boolean de HA : évite de deviner le nom de l'entité.
+$('cfgPlugPick').addEventListener('click', async () => {
+  const m = $('cfgPlugMsg');
+  if (!haUrl(cfg)) { m.textContent = '⚠️ Saisis d\'abord l\'adresse Home Assistant.'; return; }
+  if (!String(cfg.plugEntity || '').trim()) { cfg.plugEntity = 'switch.prise_imprimante_3d'; saveCfg(); }
+  if (plug() && plug().locked) {
+    try { await unlockHa(); } catch (e) { m.textContent = '⚠️ ' + e.message; return; }
+  }
+  const p = plug();
+  if (!p || p.locked || !p.candidates) { m.textContent = '⚠️ Jeton Home Assistant manquant.'; return; }
+  m.textContent = '⏳ Lecture des entités Home Assistant…';
+  try {
+    const list = await p.candidates();
+    if (!list.length) { m.textContent = '⚠️ Aucune entité switch / light / input_boolean dans Home Assistant.'; return; }
+    const sel = $('cfgPlugPickSel');
+    sel.innerHTML = '<option value="">— choisir —</option>' + list.map(e =>
+      `<option value="${esc(e.id)}"${e.id === cfg.plugEntity ? ' selected' : ''}>${e.score >= 2 ? '⭐ ' : ''}${esc(e.name || e.id)} · ${esc(e.id)} (${esc(e.state)})</option>`).join('');
+    $('cfgPlugPickWrap').hidden = false;
+    m.textContent = `${list.length} entité(s) trouvée(s) — ⭐ = ressemble à la prise de l'imprimante.`;
+  } catch (e) { m.textContent = '⚠️ ' + e.message; }
+});
+$('cfgPlugPickSel').addEventListener('change', () => {
+  const v = $('cfgPlugPickSel').value;
+  if (!v) return;
+  cfg.plugEntity = v; saveCfg();
+  $('cfgPlugEntity').value = v;
+  $('cfgPlugPickWrap').hidden = true;
+  $('cfgPlugMsg').textContent = '✅ Entité choisie : ' + v + ' — touche ✅ Tester.';
+  refreshPlug();
 });
 $('cfgPlugTest').addEventListener('click', async () => {
   const m = $('cfgPlugMsg');

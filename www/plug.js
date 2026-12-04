@@ -15,7 +15,27 @@ const HA_BACKUP_KEY = 'imprim-3d.ha';
 export function haBackup() {
   try { return JSON.parse(localStorage.getItem(HA_BACKUP_KEY) || '{}'); } catch (e) { return {}; }
 }
-export const haUrl = c => String(c.haUrl || haBackup().url || '').trim().replace(/\/+$/, '');
+// Adresse copiée depuis le navigateur (…:8123/lovelace/0, /config/…) : seule
+// l'origine compte, sinon /api/… répond 404.
+export const haUrl = c => {
+  let u = String(c.haUrl || haBackup().url || '').trim().replace(/\/+$/, '');
+  if (u && !/^https?:\/\//i.test(u)) u = 'http://' + u;
+  try {
+    const x = new URL(u);
+    if (/^\/(lovelace|dashboard|config|history|logbook|map|energy|profile|developer-tools|todo|media-browser|calendar|hassio)\b/.test(x.pathname)) return x.origin;
+  } catch (e) { /* laissée telle quelle */ }
+  return u;
+};
+
+const PLUG_DOMAINS = /^(switch|light|input_boolean)\./;
+const PLUG_WORDS = /prise|imprim|printer|plug|ender|3d|octo|creality/i;
+// Entités pouvant commander la prise, les plus probables d'abord.
+export function plugCandidates(states) {
+  return (states || []).filter(e => PLUG_DOMAINS.test(e.entity_id))
+    .map(e => ({ id: e.entity_id, name: (e.attributes && e.attributes.friendly_name) || '', state: e.state }))
+    .map(e => ({ ...e, score: (PLUG_WORDS.test(e.id + ' ' + e.name) ? 2 : 0) + (e.id.startsWith('switch.') ? 1 : 0) }))
+    .sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
+}
 
 async function getJson(url, opts, what) {
   let r;
@@ -41,14 +61,34 @@ export function makePlug(cfg, octo, getToken = () => null) {
     const script = String(cfg.plugOffScript ?? 'script.imprimante_3d_eteindre').trim();
     const h = { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' };
     const st = async e => (await getJson(url + '/api/states/' + encodeURIComponent(e), { headers: h }, 'Home Assistant')) || {};
+    const all = async () => (await getJson(url + '/api/states', { headers: h }, 'Home Assistant')) || [];
+    // 404 sur l'état de la prise : adresse HA fausse, ou entité inexistante ?
+    const explain404 = async () => {
+      let r = null;
+      try { r = await fetch(url + '/api/', { headers: h }); } catch (e) { /* injoignable */ }
+      if (!r || r.status === 404 || !r.ok && r.status !== 401 && r.status !== 403) {
+        return new Error(`l'adresse ${url} ne répond pas comme Home Assistant (⚙️ Réglages › Prise : mets juste http://IP:8123)`);
+      }
+      let c = [];
+      try { c = plugCandidates(await all()).filter(x => x.score >= 2).slice(0, 3); } catch (e) { /* liste indisponible */ }
+      const e = new Error(`l'entité « ${ent} » n'existe pas dans Home Assistant` +
+        (c.length ? ` — peut-être : ${c.map(x => x.id).join(', ')}` : '') + ' (⚙️ Réglages › Prise › 🔍 Choisir)');
+      e.candidates = c;
+      return e;
+    };
     const call = (svc, body) => getJson(url + '/api/services/' + svc, { method: 'POST', headers: h, body: JSON.stringify(body) }, 'Home Assistant');
     return {
       label: 'Home Assistant',
       safeOff: !!script,
       async state() {
-        const j = await st(ent);
+        let j;
+        try { j = await st(ent); } catch (e) {
+          if (/introuvable/.test(e.message)) throw await explain404();
+          throw e;
+        }
         return j.state === 'on' ? true : j.state === 'off' ? false : null;
       },
+      candidates: async () => plugCandidates(await all()),
       // true = le script d'extinction attend que la buse refroidisse.
       async pending() {
         if (!script) return false;

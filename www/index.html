@@ -164,6 +164,8 @@
       </select></label>
       <div id="cfgPlugHa" hidden>
         <label class="fld">Entité<input id="cfgPlugEntity" type="text" autocomplete="off" placeholder="switch.prise_imprimante" /></label>
+        <div class="btns"><button id="cfgPlugPick" type="button">🔍 Choisir dans Home Assistant</button></div>
+        <label class="fld" id="cfgPlugPickWrap" hidden>Prises trouvées<select id="cfgPlugPickSel"></select></label>
         <label class="fld">Adresse Home Assistant<input id="cfgHaUrl" type="url" placeholder="celle de la sauvegarde, ou http://homeassistant.local:8123" /></label>
         <label class="fld">Jeton longue durée<input id="cfgHaToken" type="password" autocomplete="off" placeholder="celui de la sauvegarde, sinon : Profil → Sécurité → Jetons" /></label>
         <label class="fld">Script d'extinction sécurisée<input id="cfgPlugOffScript" type="text" autocomplete="off" placeholder="vide = coupure directe" /></label>
@@ -396,7 +398,7 @@
   <script src="vendor/jszip.min.js"></script>
   <script>
     window.UPDATE_REPO = 'laurentsar/imprim-3d';
-    window.APP_VERSION = '1.31';
+    window.APP_VERSION = '1.32';
   </script>
   <script type="module" src="app.js"></script>
   <script src="update-check.js"></script>
