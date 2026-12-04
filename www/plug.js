@@ -54,6 +54,21 @@ export function makePlug(cfg, octo, getToken = () => null) {
         if (!script) return false;
         try { return (await st(script)).state === 'on'; } catch (e) { return false; }
       },
+      // Téléphone serveur OctoPrint (appli HA dessus) : batterie + charge
+      // intelligente (packages/redmi_octoprint_charge.yaml). null si absent.
+      async phone() {
+        const bat = String(cfg.phoneBattery ?? 'sensor.redmi_octoprint_batterie').trim();
+        if (!bat) return null;
+        let j;
+        try { j = await st(bat); } catch (e) { return null; }
+        if (!j || !j.state) return null;
+        const at = j.attributes || {};
+        const num = e => st(e).then(x => parseFloat(x.state)).catch(() => NaN);
+        const smart = await st('input_boolean.redmi_charge_intelligente').then(x => x.state).catch(() => '');
+        const [lo, hi] = await Promise.all([num('input_number.redmi_charge_min'), num('input_number.redmi_charge_max')]);
+        return { level: parseFloat(j.state), charging: at.en_charge === true || at.en_charge === 'True', plug: at.prise, temp: parseFloat(at.temperature), smart, lo, hi };
+      },
+      setSmart: on => call('input_boolean/' + (on ? 'turn_on' : 'turn_off'), { entity_id: 'input_boolean.redmi_charge_intelligente' }),
       async set(on) {
         if (on) return call(`${dom}/turn_on`, { entity_id: ent });
         if (!script) return call(`${dom}/turn_off`, { entity_id: ent });

@@ -1952,6 +1952,25 @@ async function refreshPlug() {
     if (on === true && p.pending && await p.pending()) showPlug(on, '⏳ refroidissement puis extinction');
     else showPlug(on);
   } catch (e) { showPlug(null, '⚠️ ' + e.message); }
+  showPhone(p);
+}
+// 📱 Batterie du téléphone OctoPrint + charge intelligente (via HA).
+async function showPhone(p) {
+  const el = $('phoneBat');
+  const ph = p && p.phone ? await p.phone().catch(() => null) : null;
+  el.hidden = !ph;
+  if (!ph) return;
+  if (!isFinite(ph.level)) { el.innerHTML = '📱 Téléphone OctoPrint : batterie inconnue (appli HA du téléphone muette ?)'; return; }
+  const ico = ph.level < 15 ? '🪫' : ph.charging ? '⚡' : '🔋';
+  const smart = ph.smart === 'on';
+  el.innerHTML = `📱 Téléphone OctoPrint : <b>${ico} ${Math.round(ph.level)} %</b>${ph.charging ? ' · en charge' : ''}` +
+    (isFinite(ph.temp) && ph.temp > 0 ? ` · ${Math.round(ph.temp)} °C` : '') +
+    `<br><span class="small muted">${smart ? `🧠 Charge intelligente ${isFinite(ph.lo) ? Math.round(ph.lo) : '?'}–${isFinite(ph.hi) ? Math.round(ph.hi) : '?'} % (plus pendant une impression)` : '⚠️ Charge intelligente coupée : chargeur toujours piloté à la main'}</span> ` +
+    `<button type="button" class="linkish small" id="phoneSmart">${smart ? 'couper' : 'activer'}</button>`;
+  $('phoneSmart').onclick = async () => {
+    try { await p.setSmart(!smart); toast(smart ? 'Charge intelligente coupée' : '🧠 Charge intelligente activée', 2500); } catch (e) { toast('⚠️ ' + e.message, 4000); }
+    showPhone(p);
+  };
 }
 $('plugBtn').addEventListener('click', async () => {
   let p = plug();
