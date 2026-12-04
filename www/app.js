@@ -1829,16 +1829,19 @@ $('pendingSave').addEventListener('click', async () => {
 $('pendingDrop').addEventListener('click', () => { if (confirm('Oublier ce G-code tranché ?')) clearPending(); });
 showPending();
 
-let printBusy = false;
+let printBusy = 0;   // horodatage du lancement en cours (0 = libre)
 async function send(print, msg = $('rMsg')) {
-  if (!A.gcode || printBusy) return;
+  if (!A.gcode) { toast('⚠️ Aucun G-code à envoyer : retranche le modèle'); return; }
+  // Lancement déjà en cours : on le dit (avant : appui ignoré sans rien afficher).
+  // Au-delà de 3 min, il est considéré comme bloqué et on repart.
+  if (printBusy && Date.now() - printBusy < 180000) { toast('⏳ Lancement déjà en cours… (voir le message sous les boutons)'); return; }
   const op = octo();
   if (!op.ok) { toast('Règle OctoPrint dans ⚙️ Réglages'); return; }
   const why = levelDue();
   if (print && !confirm(`Lancer l'impression de « ${A.name} » (${fmtDur(A.meta.time)}) ?\nPlateau propre et filament ${A.meta.opts.material} chargé ?`
     + '\n\nL\'appli allume l\'imprimante si besoin, la connecte à OctoPrint, envoie le fichier et lance l\'impression.'
     + (why ? `\n\n🧭 Nivellement complet du plateau avant l'impression (${why}) : environ 2 min de plus.` : ''))) return;
-  printBusy = true;
+  printBusy = Date.now();
   ['rSend', 'rPrint'].forEach(id => { $(id).disabled = true; });
   try {
     // Imprimer touche à Home Assistant (prise) : empreinte à chaque lancement
@@ -1866,7 +1869,7 @@ async function send(print, msg = $('rMsg')) {
     // garde le G-code tranché : « Relancer » sans retrancher (même appli fermée)
     if (print) savePending(e.message);
   } finally {
-    printBusy = false;
+    printBusy = 0;
     ['rSend', 'rPrint'].forEach(id => { $(id).disabled = false; });
   }
 }
