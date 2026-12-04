@@ -243,7 +243,9 @@
       <span></span>
     </div>
     <div class="sheet-body">
-      <div class="viewer-wrap"><div id="viewer" class="viewer"></div><button id="aFull" class="viewer-full" title="Vue 3D plein écran">⛶</button></div>
+      <div class="viewer-wrap"><div id="viewer" class="viewer"></div><button id="aFull" class="viewer-full" title="Vue 3D plein écran">⛶</button><button id="aGizmo" class="viewer-full viewer-gizmo" title="Afficher / masquer les flèches de rotation">🎯</button><button id="aFace" class="viewer-full viewer-face" title="Poser sur une face : touche une face de la pièce">📐</button><button id="aOverBtn" class="viewer-full viewer-over" title="Surplombs en rouge (zones à soutenir)">🟥</button></div>
+      <p id="aOver" class="small over-hint" hidden></p>
+      <p class="small muted gizmo-help">🎯 Flèches sur la pièce : <b style="color:#ef4444">rouge</b> / <b style="color:#22c55e">verte</b> = basculer de 90°, <b style="color:#3b82f6">bleue</b> = pivoter de 15° (ou glisser l'anneau bleu). 📐 puis touche une face = la poser sur le plateau. 🟥 Rouge = surplomb à soutenir. Le tranchage prend la pièce telle qu'affichée.</p>
       <div id="aSize" class="size"></div>
       <div class="row between copies">
         <span>🧩 Copies sur le plateau</span>

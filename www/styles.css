@@ -272,3 +272,17 @@ button.ghost { background: transparent; }
 .copy-ctl b { min-width: 24px; text-align: center; }
 .linkish { background: none; border: 0; color: var(--acc2); text-decoration: underline; padding: 4px; }
 .copy-rot { margin: -4px 2px 8px; }
+
+/* Flèches de rotation sur la pièce */
+.viewer-gizmo { top: 56px; opacity: .55; }
+.viewer-gizmo.on { opacity: 1; border-color: #3b82f6; }
+.viewer-tip { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); padding: 4px 10px; border-radius: 8px;
+  background: rgba(11, 18, 32, .8); color: #fff; font-weight: 700; font-size: 15px; pointer-events: none; }
+.viewer-tip[hidden] { display: none; }
+.gizmo-help { margin: 4px 2px 0; text-align: center; }
+.viewer-face { top: 104px; }
+.viewer-face.on { border-color: #f59e0b; background: rgba(245, 158, 11, .35); }
+.viewer-over { top: 152px; opacity: .55; }
+.viewer-over.on { opacity: 1; border-color: #ef4444; }
+.over-hint { margin: 6px 2px 0; text-align: center; color: #fca5a5; }
+.over-hint .linkish { font-size: inherit; }

@@ -309,3 +309,24 @@ export function toBinarySTL(tris) {
   }
   return buf;
 }
+
+// Rotation de deg degrés autour d'un axe du PLATEAU (0 X, 1 Y, 2 Z) appliquée
+// après rot = [rx, ry, rz] (ordre X puis Y puis Z de prepare) ; renvoie les
+// nouveaux angles. Sert aux flèches posées sur la pièce : « vers l'avant »
+// reste vers l'avant quelle que soit l'orientation déjà donnée.
+export function rotateWorld(rot, axis, deg) {
+  if (axis === 2) return [rot[0], rot[1], (rot[2] || 0) + deg];
+  const R = a => { const r = a * Math.PI / 180; return [Math.cos(r), Math.sin(r)]; };
+  const mul = (A, B) => A.map((row, i) => B[0].map((_, j) => row.reduce((s, _, k) => s + A[i][k] * B[k][j], 0)));
+  const Rx = a => { const [c, s] = R(a); return [[1, 0, 0], [0, c, -s], [0, s, c]]; };
+  const Ry = a => { const [c, s] = R(a); return [[c, 0, s], [0, 1, 0], [-s, 0, c]]; };
+  const Rz = a => { const [c, s] = R(a); return [[c, -s, 0], [s, c, 0], [0, 0, 1]]; };
+  const M = mul(axis === 0 ? Rx(deg) : Ry(deg), mul(Rz(rot[2] || 0), mul(Ry(rot[1] || 0), Rx(rot[0] || 0))));
+  const d = r => r * 180 / Math.PI;
+  const snap = v => { const n = Math.round(v); return Math.abs(v - n) < 1e-6 ? n + 0 : v; };
+  const sb = Math.max(-1, Math.min(1, -M[2][0]));
+  let a, b = Math.asin(sb), c;
+  if (Math.abs(Math.cos(b)) > 1e-6) { a = Math.atan2(M[2][1], M[2][2]); c = Math.atan2(M[1][0], M[0][0]); }
+  else { c = 0; a = Math.atan2(-M[1][2], M[1][1]); }
+  return [snap(d(a)), snap(d(b)), snap(d(c))];
+}

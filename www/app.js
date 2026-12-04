@@ -1,7 +1,7 @@
 // Imprim 3D — modèles (Printables / Thingiverse / MakerWorld / liens) → aperçu 3D
 // → tranchage CuraEngine (WASM) profil Ender 3 → envoi OctoPrint.
 import { SOURCES, allSources, parseLink, downloadModel } from './sources.js';
-import { loadModel, prepare, bounds, bestFlatRotation, toBinarySTL, concat, isZip, extractZip, modelAxis, zipReadme } from './mesh.js';
+import { loadModel, prepare, bounds, bestFlatRotation, toBinarySTL, concat, isZip, extractZip, modelAxis, zipReadme, rotateWorld } from './mesh.js';
 import { curaSettings, filamentGrams, MATERIALS, QUALITIES, DEFAULT_OPTS } from './slicer-settings.js';
 import { OctoPrint } from './octoprint.js';
 import { makePlug, haBackup } from './plug.js';
@@ -1127,6 +1127,16 @@ async function openAtelier(name, data, model = '', { litho = false, replace = fa
     if (!A.viewer) {
       const { Viewer } = await import('./viewer.js');
       A.viewer = new Viewer($('viewer'), cfg.bed);
+      // Flèches sur la pièce : même rotation que les boutons → prise en compte au tranchage.
+      A.viewer.enableGizmo((axis, deg) => {
+        if (!A.tris) return;
+        A.rot = rotateWorld(A.rot, axis, deg);
+        A.rot[2] = normDeg(A.rot[2]);
+        updateMesh();
+      });
+      A.viewer.setGizmo(cfg.gizmo !== false);
+      $('aOverBtn').classList.toggle('on', cfg.overhang !== false);
+      $('aGizmo').classList.toggle('on', cfg.gizmo !== false);
     }
     A.sel = objects.length > 1 ? -1 : 0;
     $('aObj').value = String(A.sel);
@@ -1319,7 +1329,11 @@ function updateMesh() {
   A.maxCopiesAny = cfg.copyAutoRot !== false ? Math.max(L.max, maxAny ?? (A.tris ? bestCopyAngle(A.tris, 1e6).max : 1)) : L.max;
   if (A.copies > 1) $('aSize').textContent += ` · 🧩 ×${A.copies}`;
   showCopies();
-  A.viewer && A.viewer.show(A.plate, big);
+  if (A.viewer) {
+    A.viewer.overhang = cfg.overhang !== false;
+    A.viewer.show(A.plate, big);
+    showOverhang();
+  }
   A.gcode = null;
   $('aResult').hidden = true;
 }
@@ -1359,6 +1373,56 @@ document.querySelectorAll('[data-rotz]').forEach(b => b.addEventListener('click'
   const k = +b.dataset.rotz;
   setRotZ(k ? (A.rot[2] || 0) + k : 0);
 }));
+// « Poser sur une face » (comme Cura / PrusaSlicer) : toucher une face de la pièce
+// la met à plat sur le plateau. Rotation monde : Z pour amener la normale dans le
+// plan XZ, Y pour la pointer vers le bas, puis Z inverse (garde l'orientation).
+function faceDown(n) {
+  const phi = -Math.atan2(n.y, n.x) * 180 / Math.PI;
+  const alpha = Math.atan2(Math.hypot(n.x, n.y), n.z) * 180 / Math.PI;
+  let r = rotateWorld(A.rot, 2, phi);
+  r = rotateWorld(r, 1, 180 - alpha);
+  r = rotateWorld(r, 2, -phi);
+  A.rot = r;
+  A.rot[2] = normDeg(A.rot[2]);
+}
+$('aFace').addEventListener('click', () => {
+  if (!A.viewer || !A.tris) return;
+  if ($('aFace').classList.contains('on')) { A.viewer.pickFace(null); $('aFace').classList.remove('on'); return; }
+  if ((A.copies || 1) > 1) { A.copies = 1; updateMesh(); }
+  $('aFace').classList.add('on');
+  toast('📐 Touche la face à poser sur le plateau', 3000);
+  A.viewer.pickFace(n => {
+    $('aFace').classList.remove('on');
+    faceDown(n);
+    updateMesh();
+    toast('📐 Face posée sur le plateau', 2000);
+  });
+});
+// Surplombs en rouge : surface à soutenir (pour une copie) et conseil de supports.
+function showOverhang() {
+  const el = $('aOver');
+  const a = cfg.overhang !== false && A.viewer ? (A.viewer.overhangArea || 0) / (A.copies || 1) : 0;
+  el.hidden = a < 20;   // < 0,2 cm² : négligeable
+  if (el.hidden) return;
+  const sup = (cfg.slice && cfg.slice.support) || 'none';
+  el.innerHTML = `🟥 Surplombs : ${(a / 100).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} cm² à soutenir` +
+    (sup === 'none' ? ' — <button type="button" class="linkish" id="aOverSup">activer les supports</button> ou tourne la pièce (📐)' : ' · supports activés ✓');
+  const b = $('aOverSup');
+  if (b) b.onclick = () => { $('sSupport').value = 'buildplate'; $('sSupport').dispatchEvent(new Event('change')); showOverhang(); toast('🧱 Supports depuis le plateau activés', 2500); };
+}
+$('aOverBtn').addEventListener('click', () => {
+  cfg.overhang = cfg.overhang === false; saveCfg();
+  $('aOverBtn').classList.toggle('on', cfg.overhang);
+  toast(cfg.overhang ? '🟥 Surplombs en rouge affichés' : 'Surplombs masqués', 2000);
+  if (A.tris) updateMesh();
+});
+$('sSupport').addEventListener('change', () => setTimeout(showOverhang));
+$('aGizmo').addEventListener('click', () => {
+  cfg.gizmo = cfg.gizmo === false; saveCfg();
+  $('aGizmo').classList.toggle('on', cfg.gizmo);
+  A.viewer && A.viewer.setGizmo(cfg.gizmo);
+  toast(cfg.gizmo ? '🎯 Flèches de rotation affichées' : 'Flèches de rotation masquées', 2000);
+});
 $('aFull').addEventListener('click', () => {
   if (A.tris) openLightbox([{ tris: A.plate || A.tris, cap: A.name + (A.copies > 1 ? ' ×' + A.copies : '') }], 0);
 });
