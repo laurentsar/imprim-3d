@@ -30,6 +30,15 @@
   </nav>
 
   <!-- ============================ MODÈLES ============================ -->
+  <!-- Impression non lancée : G-code tranché gardé pour relancer sans tout refaire -->
+  <div id="pendingBar" class="pending-bar" hidden>
+    <div><b id="pendingName"></b><span id="pendingInfo" class="small"></span><span id="pendingMsg" class="small"></span></div>
+    <div class="btns tight">
+      <button type="button" id="pendingRetry" class="primary">▶️ Relancer</button>
+      <button type="button" id="pendingSave" title="Enregistrer le G-code">💾</button>
+      <button type="button" id="pendingDrop" title="Oublier">✕</button>
+    </div>
+  </div>
   <section id="tab-models" class="tab-panel active">
     <div class="seg" id="srcSeg">
       <button data-src="all" class="on">🌐 Tous</button>

@@ -1732,17 +1732,14 @@ async function readyPrinter(op, step) {
     p = plug();
     if (!p || p.locked) throw new Error('accès à Home Assistant non déverrouillé');
   }
+  if (!p && cfg.plugType) step('⚠️ Prise de l\'imprimante non réglée (⚙️ Réglages) : allume-la à la main…');
   if (p && !p.locked) {
-    const on = await p.state().catch(() => null);
-    if (on === false) {
-      if (bioOn()) {
-        step('🔐 Empreinte : confirmer l\'allumage de l\'imprimante…');
-        try { await bio.verify('Allumer l\'imprimante 3D pour imprimer'); } catch (e) { throw new Error('empreinte refusée (' + e.message + ')'); }
-        p = plug();
-        if (!p || p.locked) throw new Error('accès à Home Assistant reverrouillé, réessaie');
-      }
+    let on = null;
+    try { on = await p.state(); } catch (e) { step('⚠️ État de la prise illisible (' + e.message + ') : tentative d\'allumage…'); }
+    // éteinte OU état inconnu : on allume (sans effet si déjà allumée)
+    if (on !== true) {
       step('⏻ Allumage de l\'imprimante…');
-      await p.set(true);
+      try { await p.set(true); } catch (e) { throw new Error('prise non allumée (' + e.message + ')'); }
       refreshPlug();
       for (let i = 15; i > 0; i--) { step(`⏳ Démarrage de l'imprimante… ${i} s`); await sleep(1000); }
     }
@@ -1761,12 +1758,62 @@ async function readyPrinter(op, step) {
   throw new Error('l\'imprimante ne répond pas à OctoPrint (alimentation, câble USB du téléphone ?)');
 }
 
+// ---- impression non lancée : sauvegarde du G-code (base locale à part) ----
+const PEND = {
+  db: null,
+  open() {
+    if (this.db) return Promise.resolve(this.db);
+    return new Promise((res, rej) => {
+      const r = indexedDB.open('imprim3d-pending', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('kv');
+      r.onsuccess = () => { this.db = r.result; res(this.db); };
+      r.onerror = () => rej(r.error);
+    });
+  },
+  async op(mode, fn) {
+    const db = await this.open();
+    return new Promise((res, rej) => {
+      const t = db.transaction('kv', mode), q = fn(t.objectStore('kv'));
+      t.oncomplete = () => res(q && q.result); t.onerror = () => rej(t.error);
+    });
+  },
+  get() { return this.op('readonly', s => s.get('last')); },
+  set(v) { return this.op('readwrite', s => s.put(v, 'last')); },
+  clear() { return this.op('readwrite', s => s.delete('last')); },
+};
+async function savePending(err) {
+  try { await PEND.set({ name: A.name, model: A.model || '', gcode: A.gcode, meta: A.meta, err, at: Date.now() }); } catch (e) { return; }
+  showPending();
+}
+async function clearPending() { try { await PEND.clear(); } catch (e) { /* rien */ } showPending(); }
+async function showPending() {
+  const p = await PEND.get().catch(() => null);
+  $('pendingBar').hidden = !p;
+  if (!p) return;
+  $('pendingName').textContent = '🔁 Impression non lancée : ' + p.name;
+  $('pendingInfo').textContent = `${fmtDur(p.meta.time)} · ${p.meta.grams.toFixed(1)} g · tranché le ${new Date(p.at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}`;
+  $('pendingMsg').textContent = p.err ? '⚠️ ' + p.err : '';
+}
+$('pendingRetry').addEventListener('click', async () => {
+  const p = await PEND.get().catch(() => null);
+  if (!p) return showPending();
+  A.name = p.name; A.model = p.model; A.gcode = p.gcode; A.meta = p.meta;
+  await send(true, $('pendingMsg'));
+});
+$('pendingSave').addEventListener('click', async () => {
+  const p = await PEND.get().catch(() => null);
+  if (!p) return;
+  A.name = p.name; A.gcode = p.gcode; A.meta = p.meta;
+  $('rSave').click();
+});
+$('pendingDrop').addEventListener('click', () => { if (confirm('Oublier ce G-code tranché ?')) clearPending(); });
+showPending();
+
 let printBusy = false;
-async function send(print) {
+async function send(print, msg = $('rMsg')) {
   if (!A.gcode || printBusy) return;
   const op = octo();
   if (!op.ok) { toast('Règle OctoPrint dans ⚙️ Réglages'); return; }
-  const msg = $('rMsg');
   const why = levelDue();
   if (print && !confirm(`Lancer l'impression de « ${A.name} » (${fmtDur(A.meta.time)}) ?\nPlateau propre et filament ${A.meta.opts.material} chargé ?`
     + '\n\nL\'appli allume l\'imprimante si besoin, la connecte à OctoPrint, envoie le fichier et lance l\'impression.'
@@ -1774,6 +1821,15 @@ async function send(print) {
   printBusy = true;
   ['rSend', 'rPrint'].forEach(id => { $(id).disabled = true; });
   try {
+    // Imprimer touche à Home Assistant (prise) : empreinte à chaque lancement
+    // quand le verrou est actif (déverrouille l'accès HA au passage).
+    if (print && bioOn()) {
+      msg.textContent = '🔐 Empreinte pour lancer l\'impression…';
+      try {
+        if (!bio.unlocked()) await unlockHa();
+        await bio.verify('Lancer l\'impression 3D');
+      } catch (e) { throw new Error('empreinte refusée (' + e.message + ')'); }
+    }
     if (print) await readyPrinter(op, t => { msg.textContent = t; });
     msg.textContent = '⏳ Envoi à OctoPrint…';
     const name = gcodeName();
@@ -1784,8 +1840,11 @@ async function send(print) {
     msg.textContent = print ? `▶️ Impression lancée : ${name} — chauffe puis impression (suivi dans 🖨️ Imprimante)` : `📤 Envoyé : ${name}`;
     toast(print ? '▶️ Impression lancée' : '📤 Envoyé à OctoPrint');
     if (print) setTimeout(() => refreshPrinter(true), 3000);
+    if (print) clearPending();
   } catch (e) {
     msg.textContent = '⚠️ ' + (print ? 'Impression non lancée : ' : '') + e.message;
+    // garde le G-code tranché : « Relancer » sans retrancher (même appli fermée)
+    if (print) savePending(e.message);
   } finally {
     printBusy = false;
     ['rSend', 'rPrint'].forEach(id => { $(id).disabled = false; });

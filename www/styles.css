@@ -299,3 +299,7 @@ button.ghost { background: transparent; }
 .cmp-v { display: flex; flex-direction: column; align-items: flex-end; }
 .cmp-row.best .cmp-v b { color: var(--ok, #22c55e); }
 .phone-bat { margin: 8px 0 0; }
+.pending-bar { margin: 8px 12px 0; padding: 10px 12px; border-radius: 12px; background: rgba(245, 158, 11, .15);
+  border: 1px solid rgba(245, 158, 11, .5); display: flex; flex-direction: column; gap: 6px; }
+.pending-bar > div:first-child { display: flex; flex-direction: column; gap: 2px; }
+.pending-bar[hidden] { display: none; }
