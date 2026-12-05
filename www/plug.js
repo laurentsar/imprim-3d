@@ -106,7 +106,7 @@ export function makePlug(cfg, octo, getToken = () => null) {
         const num = e => st(e).then(x => parseFloat(x.state)).catch(() => NaN);
         const smart = await st('input_boolean.redmi_charge_intelligente').then(x => x.state).catch(() => '');
         const [lo, hi] = await Promise.all([num('input_number.redmi_charge_min'), num('input_number.redmi_charge_max')]);
-        return { level: parseFloat(j.state), charging: at.en_charge === true || at.en_charge === 'True', plug: at.prise, temp: parseFloat(at.temperature), smart, lo, hi };
+        return { unavailable: /^(unavailable|unknown)$/.test(j.state), seen: Date.parse(j.last_updated || j.last_changed || '') || 0, level: parseFloat(j.state), charging: at.en_charge === true || at.en_charge === 'True', plug: at.prise, temp: parseFloat(at.temperature), smart, lo, hi };
       },
       setSmart: on => call('input_boolean/' + (on ? 'turn_on' : 'turn_off'), { entity_id: 'input_boolean.redmi_charge_intelligente' }),
       async set(on) {

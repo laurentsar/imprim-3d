@@ -1726,13 +1726,40 @@ function showLevelInfo() { const t = levelInfo(); if ($('levelInfo')) $('levelIn
 // l'autoconnexion), puis envoi + lancement. Chaque étape s'affiche dans rMsg.
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const prFlags = st => (st && st.printer && st.printer.state && st.printer.state.flags) || null;
+// OctoPrint muet : Home Assistant (s'il est déjà déverrouillé) dit si l'on est
+// bien à la maison et si le téléphone OctoPrint est vivant (batterie, dernier signe).
+async function octoDownWhy() {
+  const base = 'OctoPrint injoignable (' + cfg.octoUrl + ')';
+  const away = base + ' : le téléphone n\'est pas sur le Wi-Fi de la maison ? Hors de chez toi, active le VPN WireGuard puis ▶️ Relancer';
+  const p = plug();
+  if (!p || p.locked || !p.phone) return away;
+  let ph;
+  try { ph = await p.phone(); } catch (e) { return away; }
+  if (ph === null) {
+    // HA répond (sinon phone() aurait levé) mais pas de capteur batterie : au moins, on est à la maison.
+    try { await p.state(); } catch (e) { return away; }
+    return base + ' alors que Home Assistant répond : le téléphone OctoPrint est éteint, hors Wi-Fi ou l\'appli Octo4a est arrêtée. Vérifie-le puis ▶️ Relancer';
+  }
+  const ago = ph.seen ? Math.round((Date.now() - ph.seen) / 60000) : null;
+  const seen = ago === null ? '' : ago < 2 ? ', vu à l\'instant' : ago < 120 ? `, dernier signe il y a ${ago} min` : `, dernier signe il y a ${Math.round(ago / 60)} h`;
+  if (ph.unavailable) return base + ' : le téléphone OctoPrint ne donne plus de nouvelles à Home Assistant' + seen + ' — batterie vide ou éteint ? Branche-le / rallume-le, ouvre Octo4a, puis ▶️ Relancer';
+  const bat = isFinite(ph.level) ? ` (batterie ${Math.round(ph.level)} %${ph.charging ? ', en charge' : ''}${seen})` : seen;
+  if (isFinite(ph.level) && ph.level <= 5 && !ph.charging) return base + ' : batterie du téléphone OctoPrint presque vide' + bat + '. Mets-le en charge, ouvre Octo4a, puis ▶️ Relancer';
+  return base + ' alors que son téléphone est allumé' + bat + ' : l\'appli Octo4a (serveur OctoPrint) est sans doute arrêtée, ou le téléphone a changé d\'adresse IP. Ouvre Octo4a sur ce téléphone puis ▶️ Relancer';
+}
 async function readyPrinter(op, step) {
   // 0) OctoPrint joignable ? (téléphone hors Wi-Fi maison = échec immédiat, pas 2 min d'attente)
   step('🔎 Contact avec OctoPrint…');
   let st;
   try { st = await op.state(); } catch (e) {
     if (e.status) throw e;   // OctoPrint répond mais refuse (clé API…)
-    throw new Error('OctoPrint injoignable (' + cfg.octoUrl + ') : le téléphone n\'est pas sur le Wi-Fi de la maison ? Hors de chez toi, active le VPN WireGuard puis ▶️ Relancer');
+    // Wi-Fi qui se réveille : une seconde chance avant de conclure.
+    step('🔎 OctoPrint ne répond pas, nouvel essai…');
+    await sleep(3000);
+    try { st = await op.state(); } catch (e2) {
+      if (e2.status) throw e2;
+      throw new Error(await octoDownWhy());
+    }
   }
   let f = prFlags(st);
   if (f && (f.printing || f.paused)) throw new Error('une impression est déjà en cours');
@@ -1895,6 +1922,7 @@ $('rSave').addEventListener('click', async () => {
 
 // ---------------- imprimante ----------------
 let prTimer = null, prBusy = false, camTimer = null;
+let awayAt = 0;
 let lastPr = { active: false, tool: 0 };
 async function refreshPrinter(force) {
   if (curTab === 'printer') refreshPlug();
@@ -1905,7 +1933,7 @@ async function refreshPrinter(force) {
   prBusy = true;
   try {
     const { printer, job, conn } = await op.state();
-    $('prAway').hidden = true;
+    $('prAway').hidden = true; awayAt = 0;
     const flags = printer?.state?.flags || {};
     const stText = printer?.state?.text || conn?.current?.state || 'Déconnectée';
     $('prState').textContent = stText;
@@ -1936,6 +1964,11 @@ async function refreshPrinter(force) {
     $('prState').textContent = '⚠️ ' + e.message;
     setChip('bad', 'Hors ligne');
     $('prAway').hidden = false;
+    // Diagnostic via Home Assistant : une fois par minute au plus.
+    if (!e.status && curTab === 'printer' && Date.now() - awayAt > 60000) {
+      awayAt = Date.now();
+      octoDownWhy().then(t => { if (!$('prAway').hidden) $('prAway').textContent = '🌍 ' + t.replace(/ puis ▶️ Relancer$/, ' puis 🔄'); }).catch(() => {});
+    }
   } finally { prBusy = false; }
 }
 // Caméra : image rafraîchie toutes les 2 s, indépendamment d'OctoPrint.
