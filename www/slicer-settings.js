@@ -12,10 +12,19 @@
 // l'extrudeur — un -s global seul n'y arrive pas.
 
 export const MATERIALS = {
-  PLA:  { nozzle: 200, bed: 60, fan: 100, density: 1.24, retract: 5,   label: 'PLA' },
-  PETG: { nozzle: 235, bed: 80, fan: 50,  density: 1.27, retract: 6,   label: 'PETG' },
-  TPU:  { nozzle: 225, bed: 50, fan: 100, density: 1.21, retract: 2,   label: 'TPU (souple)', slow: true },
-  ABS:  { nozzle: 240, bed: 100, fan: 0,  density: 1.04, retract: 5,   label: 'ABS' },
+  // retract = Bowden (tube long, profil Creality d'origine) ; retractDD = direct drive.
+  PLA:  { nozzle: 200, bed: 60, fan: 100, density: 1.24, retract: 5, retractDD: 0.8, label: 'PLA' },
+  PETG: { nozzle: 235, bed: 80, fan: 50,  density: 1.27, retract: 6, retractDD: 1.0, label: 'PETG' },
+  TPU:  { nozzle: 225, bed: 50, fan: 100, density: 1.21, retract: 2, retractDD: 0.5, label: 'TPU (souple)', slow: true },
+  ABS:  { nozzle: 240, bed: 100, fan: 0,  density: 1.04, retract: 5, retractDD: 0.8, label: 'ABS' },
+};
+
+// Type d'extrudeur. En direct drive, une rétraction de Bowden (5 mm) remonte le
+// plastique fondu dans la zone froide (heatbreak), où il durcit : claquements de
+// l'extrudeur puis buse bouchée (vécu le 2026-12-06 sur l'Ender-3 en direct drive).
+export const EXTRUDERS = {
+  direct: { label: 'Direct drive (moteur sur la tête)', speed: 35, slowSpeed: 20 },
+  bowden: { label: 'Bowden (tube long, Ender 3 d\'origine)', speed: 45, slowSpeed: 25 },
 };
 
 export const QUALITIES = {
@@ -26,7 +35,7 @@ export const QUALITIES = {
 
 export const DEFAULT_OPTS = {
   quality: 'standard', material: 'PLA', infill: 15, walls: 2,
-  support: 'none', adhesion: 'skirt', bed: 220,
+  support: 'none', adhesion: 'skirt', bed: 220, extruder: 'direct',
 };
 
 const LW = 0.4;
@@ -53,6 +62,9 @@ export function curaSettings(o) {
   const topLayers = Math.max(4, Math.ceil(solid / lh));
   const botLayers = Math.max(3, Math.ceil((solid - lh0) / lh) + 1);
   const support = o.support !== 'none';
+  const ext = EXTRUDERS[o.extruder] ? o.extruder : 'direct';
+  const retract = ext === 'direct' ? m.retractDD : m.retract;
+  const rs = m.slow ? EXTRUDERS[ext].slowSpeed : EXTRUDERS[ext].speed;
 
   const s = {
     // machine
@@ -88,8 +100,8 @@ export function curaSettings(o) {
     speed_travel_layer_0: 100, skirt_brim_speed: 20, speed_travel: m.slow ? 100 : 150,
     acceleration_enable: false, jerk_enable: false,
     // rétraction
-    retraction_enable: true, retraction_amount: m.retract, retraction_speed: m.slow ? 25 : 45,
-    retraction_retract_speed: m.slow ? 25 : 45, retraction_prime_speed: m.slow ? 25 : 45,
+    retraction_enable: true, retraction_amount: retract, retraction_speed: rs,
+    retraction_retract_speed: rs, retraction_prime_speed: rs,
     retraction_min_travel: 1.5, retraction_hop_enable: false,
     retraction_combing: 'noskin', retraction_combing_max_distance: 30,
     travel_avoid_other_parts: true, travel_avoid_distance: 0.625,
@@ -118,7 +130,7 @@ export function curaSettings(o) {
     ...ent.map(([k, v]) => ({ key: k, value: v })),
     ...ent.map(([k, v]) => ({ scope: 'e0', key: k, value: v })),
   ];
-  return { overrides: ov, material: m, layerHeight: lh };
+  return { overrides: ov, material: m, layerHeight: lh, retract, extruder: ext };
 }
 
 // Masse de filament (g) à partir de la longueur (mm) de filament 1,75.

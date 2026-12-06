@@ -16,6 +16,7 @@ const isNative = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
 const CFG_KEY = 'imprim3d:cfg';
 const cfg = Object.assign({
   octoUrl: 'http://192.168.1.91:5000', octoKey: '', cam: 'http://192.168.1.91:5001/snapshot', tvToken: '', bed: 220,
+  extruder: 'direct',   // direct drive par défaut (rétraction courte) ; Bowden dans ⚙️ Tranchage
   // Prise de l'imprimante : Home Assistant par défaut (« Aucune » dans ⚙️ pour masquer le bouton).
   plugType: 'ha', plugEntity: 'switch.prise_imprimante_3d',
   slice: { ...DEFAULT_OPTS },
@@ -1537,7 +1538,7 @@ function readSliceForm() {
     walls: +$('sWalls').value, support: $('sSupport').value, adhesion: $('sAdhesion').value,
   };
   saveCfg();
-  return { ...cfg.slice, bed: cfg.bed };
+  return { ...cfg.slice, bed: cfg.bed, extruder: cfg.extruder };
 }
 ['sQuality', 'sMaterial', 'sWalls', 'sSupport', 'sAdhesion'].forEach(id => $(id).addEventListener('change', () => { readSliceForm(); A.gcode = null; $('aResult').hidden = true; }));
 $('sInfill').addEventListener('input', () => { $('sInfillV').textContent = $('sInfill').value + ' %'; });
@@ -2198,7 +2199,7 @@ function startPolling() {
 // ---------------- réglages ----------------
 function loadCfgForm() {
   $('cfgOctoUrl').value = cfg.octoUrl; $('cfgOctoKey').value = cfg.octoKey; $('cfgCam').value = cfg.cam;
-  $('cfgTvToken').value = cfg.tvToken; $('cfgBed').value = cfg.bed;
+  $('cfgTvToken').value = cfg.tvToken; $('cfgBed').value = cfg.bed; $('cfgExtruder').value = cfg.extruder;
   { const L = levelCfg(); $('cfgLevelMode').value = L.mode; $('cfgLevelDays').value = L.days; $('cfgLevelPrints').value = L.prints; $('cfgLevelAuto').hidden = L.mode !== 'auto'; }
   showLevelInfo();
   $('cfgPlugType').value = cfg.plugType || ''; $('cfgPlugEntity').value = cfg.plugEntity || '';
@@ -2328,6 +2329,7 @@ $('cfgLevelReset').addEventListener('click', () => {
   if (!confirm('Refaire un maillage complet à la prochaine impression ? (à faire après avoir touché aux molettes du plateau ou à l\'offset Z)')) return;
   cfg.mesh = null; saveCfg(); showLevelInfo();
 });
+$('cfgExtruder').addEventListener('change', () => { cfg.extruder = $('cfgExtruder').value; saveCfg(); A.gcode = null; $('aResult').hidden = true; });
 $('cfgBed').addEventListener('change', () => { cfg.bed = Math.max(150, Math.min(300, +$('cfgBed').value || 220)); saveCfg(); });
 $('cfgTest').addEventListener('click', async () => {
   const m = $('cfgOctoMsg');

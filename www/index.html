@@ -188,6 +188,11 @@
       <h3>✂️ Tranchage</h3>
       <p class="small muted">Profil Creality Ender 3 (plateau 220 × 220, buse 0,4, filament 1,75). Les derniers réglages utilisés dans l'atelier sont repris par défaut.</p>
       <label class="fld">Taille du plateau (mm)<input id="cfgBed" type="number" min="150" max="300" step="5" /></label>
+      <label class="fld">Extrudeur<select id="cfgExtruder">
+        <option value="direct">Direct drive — rétraction 0,8 mm (PLA)</option>
+        <option value="bowden">Bowden (d'origine) — rétraction 5 mm (PLA)</option>
+      </select></label>
+      <p class="small muted">Direct drive = moteur de l'extrudeur monté sur la tête. Une rétraction de Bowden en direct drive bouche la buse.</p>
     </div>
     <div class="card">
       <h3>🧭 Nivellement du plateau</h3>
@@ -398,7 +403,7 @@
   <script src="vendor/jszip.min.js"></script>
   <script>
     window.UPDATE_REPO = 'laurentsar/imprim-3d';
-    window.APP_VERSION = '1.33';
+    window.APP_VERSION = '1.34';
   </script>
   <script type="module" src="app.js"></script>
   <script src="update-check.js"></script>
