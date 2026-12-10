@@ -292,6 +292,21 @@ export function bestFlatRotation(tris) {
   return { '-z': [0, 0, 0], '+z': [180, 0, 0], '+x': [0, 90, 0], '-x': [0, -90, 0], '+y': [-90, 0, 0], '-y': [90, 0, 0] }[best];
 }
 
+// Orientation au chargement : la plus grande face plate alignée au sol
+// (bestFlatRotation), SAUF si l'orientation du fichier tient mieux au plateau.
+// Vécu 2026-12-06 : zero-point-sprite préparé posé sur sa base (47 mm²) →
+// bestFlatRotation le retournait sur une pointe (0 mm²) → spaghetti.
+export function initialRotation(raw) {
+  const flat = bestFlatRotation(raw);
+  if (!flat.some(v => v)) return flat;
+  const cFile = analyze(prepare(raw, { rot: [0, 0, 0] })).contact;
+  const cFlat = analyze(prepare(raw, { rot: flat })).contact;
+  return cFile >= cFlat * 0.8 && cFile >= MIN_CONTACT ? [0, 0, 0] : flat;
+}
+
+// En dessous (mm²), la pièce est « posée sur une pointe » : elle se décroche.
+export const MIN_CONTACT = 25;
+
 export function toBinarySTL(tris) {
   const n = tris.length / 9;
   const buf = new ArrayBuffer(84 + n * 50);
@@ -391,7 +406,9 @@ export function autoOrient(raw, { max = 18 } = {}) {
     const rot = rotFaceDown([0, 0, 0], n);
     const a = analyze(prepare(raw, { rot }));
     const S = Math.max(1, a.total), L = Math.sqrt(S);
-    const score = a.overhang / S * 100 + a.height / L * 4 - Math.min(a.contact / S, 0.3) * 30;
+    // posée sur une pointe = pire que des surplombs : forte pénalité
+    const point = a.height > 5 && a.contact < MIN_CONTACT ? 40 : 0;
+    const score = a.overhang / S * 100 + a.height / L * 4 - Math.min(a.contact / S, 0.3) * 30 + point;
     out.push({ rot, score, a });
   }
   out.sort((p, q) => p.score - q.score);

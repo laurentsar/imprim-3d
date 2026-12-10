@@ -1,7 +1,7 @@
 // Imprim 3D — modèles (Printables / Thingiverse / MakerWorld / liens) → aperçu 3D
 // → tranchage CuraEngine (WASM) profil Ender 3 → envoi OctoPrint.
 import { SOURCES, allSources, parseLink, downloadModel } from './sources.js';
-import { loadModel, prepare, bounds, bestFlatRotation, toBinarySTL, concat, isZip, extractZip, modelAxis, zipReadme, rotateWorld, rotFaceDown, analyze, autoOrient } from './mesh.js';
+import { loadModel, prepare, bounds, bestFlatRotation, toBinarySTL, concat, isZip, extractZip, modelAxis, zipReadme, rotateWorld, rotFaceDown, analyze, autoOrient, initialRotation, MIN_CONTACT } from './mesh.js';
 import { curaSettings, filamentGrams, MATERIALS, QUALITIES, DEFAULT_OPTS } from './slicer-settings.js';
 import { OctoPrint } from './octoprint.js';
 import { makePlug, haBackup, haUrl } from './plug.js';
@@ -382,7 +382,7 @@ async function lb3dShow(it) {
       const { objects } = await loadModel(m.name, m.data);
       if (n !== lbLoad) return;
       const raw = objects.length > 1 ? concat(objects.map(o => o.tris)) : objects[0].tris;
-      tris = prepare(raw, { rot: m.src === 'litho' ? [0, 0, 0] : bestFlatRotation(raw) });
+      tris = prepare(raw, { rot: m.src === 'litho' ? [0, 0, 0] : initialRotation(raw) });
     }
     if (!lbViewer) {
       const { Viewer } = await import('./viewer.js');
@@ -1148,9 +1148,9 @@ async function openAtelier(name, data, model = '', { litho = false, replace = fa
     }
     A.sel = objects.length > 1 ? -1 : 0;
     $('aObj').value = String(A.sel);
-    // Pièces mécaniques : poser d'office la plus grande face à plat.
-    // Lithophane : orientation voulue (debout) et réglages adaptés.
-    A.rot = litho ? [0, 0, 0] : bestFlatRotation(currentRaw());
+    // Pièces mécaniques : plus grande face à plat, sauf si l'orientation du
+    // fichier tient mieux au plateau. Lithophane : orientation voulue (debout).
+    A.rot = litho ? [0, 0, 0] : initialRotation(currentRaw());
     if (litho) applyLithoPreset();
     updateMesh();
   } catch (e) {
@@ -1423,6 +1423,9 @@ function showOverhang() {
       ? ' — <button type="button" class="linkish" data-fix="sup">activer les supports</button> ou <button type="button" class="linkish" data-fix="auto">🧭 auto-orienter</button>'
       : ' · supports activés ✓'));
   }
+  if (a && a.height > 5 && a.contact < MIN_CONTACT) {
+    lines.push(`⚠️ Pièce posée sur une pointe (${a.contact < 1 ? 'moins de 1' : a.contact.toFixed(0)} mm² au contact) : elle va se décrocher en cours d'impression — <button type="button" class="linkish" data-fix="auto">🧭 auto-orienter</button> ou 📐 poser sur une face`);
+  }
   if (a && needBrim(a)) {
     lines.push(`🧲 Petite base (${cm2(a.contact)} cm² pour ${a.height.toFixed(0)} mm de haut) : risque de décollement` + (sl.adhesion !== 'brim'
       ? ' — <button type="button" class="linkish" data-fix="brim">mettre une bordure (brim)</button>'
@@ -1483,7 +1486,7 @@ $('aGizmo').addEventListener('click', () => {
 $('aFull').addEventListener('click', () => {
   if (A.tris) openLightbox([{ tris: A.plate || A.tris, cap: A.name + (A.copies > 1 ? ' ×' + A.copies : '') }], 0);
 });
-$('aObj').addEventListener('change', () => { A.sel = +$('aObj').value; A.rot = bestFlatRotation(currentRaw()); updateMesh(); });
+$('aObj').addEventListener('change', () => { A.sel = +$('aObj').value; A.rot = initialRotation(currentRaw()); updateMesh(); });
 document.querySelectorAll('[data-rot]').forEach(b => b.addEventListener('click', () => {
   const k = +b.dataset.rot;
   A.rot = [...A.rot];

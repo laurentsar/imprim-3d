@@ -95,14 +95,18 @@ export function curaSettings(o) {
     material_diameter: 1.75, material_flow: 100,
     // vitesses (profil Creality : murs et dessus/dessous à moitié)
     speed_print: sp, speed_infill: sp, speed_wall: sp / 2, speed_wall_0: sp / 2,
-    speed_wall_x: sp / 2, speed_topbottom: sp / 2, speed_support: sp,
-    speed_support_infill: sp, speed_layer_0: 20, speed_print_layer_0: 20,
+    speed_wall_x: sp / 2, speed_topbottom: sp / 2, speed_support: sp * 0.8,
+    speed_support_infill: sp * 0.8, speed_support_interface: sp / 2,
+    speed_support_roof: sp / 2, speed_support_bottom: sp / 2, speed_layer_0: 20, speed_print_layer_0: 20,
     speed_travel_layer_0: 100, skirt_brim_speed: 20, speed_travel: m.slow ? 100 : 150,
     acceleration_enable: false, jerk_enable: false,
     // rétraction
     retraction_enable: true, retraction_amount: retract, retraction_speed: rs,
     retraction_retract_speed: rs, retraction_prime_speed: rs,
     retraction_min_travel: 1.5, retraction_hop_enable: false,
+    // Pas plus de 20 rétractions sur la même portion de filament : au-delà le
+    // moteur le ronge et, en direct drive, le fondu remonte (heat creep).
+    retraction_count_max: 20, retraction_extrusion_window: Math.max(1, retract),
     retraction_combing: 'noskin', retraction_combing_max_distance: 30,
     travel_avoid_other_parts: true, travel_avoid_distance: 0.625,
     // refroidissement
@@ -114,8 +118,18 @@ export function curaSettings(o) {
     support_angle: 50, support_pattern: 'zigzag', support_infill_rate: 15,
     support_line_distance: +(LW * 100 / 15).toFixed(3), support_initial_layer_line_distance: +(LW * 100 / 15).toFixed(3),
     support_z_distance: lh, support_top_distance: lh, support_bottom_distance: lh,
-    support_xy_distance: 0.7, support_wall_count: 0, support_interface_enable: false,
-    support_use_towers: false, support_brim_enable: false,
+    support_xy_distance: 0.7, support_wall_count: support ? 1 : 0,
+    // Interface (toit + plancher denses) : la pièce repose sur une surface
+    // pleine au lieu de quelques zigzags espacés (spaghetti du zero-point-sprite
+    // du 2026-12-06, posé sur une pointe au-dessus de supports sans interface).
+    support_interface_enable: support, support_roof_enable: support, support_bottom_enable: support,
+    support_interface_height: 0.8, support_roof_height: 0.8, support_bottom_height: 0.6,
+    support_interface_density: 80, support_roof_density: 80, support_bottom_density: 80,
+    support_interface_line_distance: +(LW * 100 / 80).toFixed(3),
+    support_roof_line_distance: +(LW * 100 / 80).toFixed(3),
+    support_bottom_line_distance: +(LW * 100 / 80).toFixed(3),
+    support_interface_pattern: 'lines', support_roof_pattern: 'lines', support_bottom_pattern: 'lines',
+    support_use_towers: false, support_brim_enable: support && o.adhesion === 'brim',
     // adhérence
     adhesion_type: o.adhesion, skirt_line_count: 3, skirt_gap: 5,
     brim_width: 8, brim_line_count: Math.ceil(8 / LW), brim_outside_only: true,
