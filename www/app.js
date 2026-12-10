@@ -1980,18 +1980,71 @@ async function refreshPrinter(force) {
 let camBusy = false, camFails = 0;
 // Caméra seulement pendant une impression (ou une pause) : le téléphone
 // OctoPrint n'est pas sollicité le reste du temps. État vieux de > 20 s = arrêt.
+// Caméra LSC du caisson via Home Assistant (par défaut si HA est réglé) :
+// l'appli lit l'attribut entity_picture de la caméra (/api/camera_proxy/…?token=…),
+// un jeton propre à la caméra que HA renouvelle toutes les 5 min (l'ancien reste
+// valable 5 min de plus). Le jeton HA, lui, vient du verrou empreinte : il ne sert
+// qu'à relire cet attribut, au plus toutes les 4 min ; sans lui (verrouillé),
+// l'image continue tant que le jeton caméra vaut, puis 👆 redemande l'empreinte.
+const CAM_ENTITY = 'camera.imprimante_3d_locale';
+const camSrc = () => cfg.camSrc || (haUrl(cfg) ? 'ha' : 'url');
+let haCam = { url: '', at: 0 }, haCamBusy = false;
+async function haCamRefresh() {
+  const tok = bioOn() ? bio.token() : plainHaToken();
+  const url = haUrl(cfg);
+  if (!url) throw new Error('adresse Home Assistant manquante (⚙️ Réglages › Prise)');
+  if (!tok) return false;
+  const ent = String(cfg.camEntity || CAM_ENTITY).trim();
+  const r = await fetch(url + '/api/states/' + encodeURIComponent(ent), { headers: { Authorization: 'Bearer ' + tok } });
+  if (r.status === 404) throw new Error(`caméra « ${ent} » introuvable dans Home Assistant (⚙️ Réglages › OctoPrint)`);
+  if (!r.ok) throw new Error('Home Assistant : erreur ' + r.status);
+  const pic = (await r.json())?.attributes?.entity_picture;
+  if (!pic) throw new Error('la caméra ne donne pas d\'image (mode privé ?)');
+  haCam = { url: url + pic, at: Date.now() };
+  return true;
+}
+function camAskUnlock() {
+  $('camImg').removeAttribute('src');
+  $('camMsg').innerHTML = '🔒 Caméra verrouillée — <button type="button" class="linkish" id="camUnlock">👆 Voir la caméra</button>';
+  $('camUnlock').onclick = async () => {
+    try {
+      await unlockHa();
+      $('camMsg').textContent = '📷 Chargement…';
+      if (!(await haCamRefresh())) throw new Error('jeton Home Assistant manquant (⚙️ Réglages › Prise)');
+      camFails = 0; refreshCam();
+    } catch (e) { $('camMsg').textContent = '⚠️ ' + e.message; }
+  };
+}
+function camSource() {
+  if (camSrc() !== 'ha') return cfg.cam;
+  const age = Date.now() - haCam.at;
+  if (age > 9 * 60e3) haCam.url = '';                 // jeton caméra sûrement périmé
+  if ((!haCam.url || age > 4 * 60e3) && !haCamBusy) {
+    haCamBusy = true;
+    haCamRefresh()
+      .then(ok => { if (!ok && !haCam.url && !$('camUnlock')) camAskUnlock(); })
+      .catch(e => { $('camMsg').textContent = '⚠️ ' + e.message; })
+      .finally(() => { haCamBusy = false; });
+  }
+  return haCam.url;
+}
 function refreshCam() {
   const printing = lastPr.active && Date.now() - (lastPr.at || 0) < 20000;
-  const show = curTab === 'printer' && !!cfg.cam && printing;
+  const show = curTab === 'printer' && (camSrc() === 'ha' || !!cfg.cam) && printing;
   $('camCard').hidden = !show;
   if (!show && $('camImg').src) { $('camImg').removeAttribute('src'); $('camMsg').textContent = '📷 Chargement…'; }
   if (!show || document.hidden || camBusy) return;
+  const src = camSource();
+  if (!src) return;
   camBusy = true;
   const im = new Image();
   const stop = setTimeout(() => im.onerror(), 8000);
   im.onload = () => { clearTimeout(stop); camBusy = false; camFails = 0; $('camImg').src = im.src; $('camMsg').textContent = '🔴 en direct · ' + new Date().toLocaleTimeString('fr-FR'); };
-  im.onerror = () => { clearTimeout(stop); camBusy = false; im.onload = im.onerror = null; if (++camFails >= 2) $('camMsg').textContent = '⚠️ Caméra injoignable (téléphone à la maison ou VPN actif ?)'; };
-  im.src = cfg.cam + (cfg.cam.includes('?') ? '&' : '?') + '_=' + Date.now();
+  im.onerror = () => { clearTimeout(stop); camBusy = false; im.onload = im.onerror = null; if (++camFails >= 2) {
+    if (camSrc() === 'ha' && haCam.url === src) { haCam.url = ''; haCam.at = 0; return; }   // jeton caméra périmé → relu (ou 👆)
+    $('camMsg').textContent = camSrc() === 'ha' ? '⚠️ Caméra injoignable (mode privé, ou hors de la maison sans VPN ?)' : '⚠️ Caméra injoignable (téléphone à la maison ou VPN actif ?)';
+  } };
+  im.src = src + (src.includes('?') ? '&' : '?') + '_=' + Date.now();
 }
 $('camImg').addEventListener('click', () => {
   if (document.fullscreenElement) document.exitFullscreen();
@@ -2201,7 +2254,7 @@ function startPolling() {
 
 // ---------------- réglages ----------------
 function loadCfgForm() {
-  $('cfgOctoUrl').value = cfg.octoUrl; $('cfgOctoKey').value = cfg.octoKey; $('cfgCam').value = cfg.cam;
+  $('cfgOctoUrl').value = cfg.octoUrl; $('cfgOctoKey').value = cfg.octoKey; $('cfgCam').value = cfg.cam; $('cfgCamSrc').value = camSrc(); $('cfgCamEntity').value = cfg.camEntity || CAM_ENTITY;
   $('cfgTvToken').value = cfg.tvToken; $('cfgBed').value = cfg.bed; $('cfgExtruder').value = cfg.extruder;
   { const L = levelCfg(); $('cfgLevelMode').value = L.mode; $('cfgLevelDays').value = L.days; $('cfgLevelPrints').value = L.prints; $('cfgLevelAuto').hidden = L.mode !== 'auto'; }
   showLevelInfo();
@@ -2321,8 +2374,12 @@ $('cfgPlugTest').addEventListener('click', async () => {
     m.textContent = `✅ ${p.label} : prise ${on === true ? 'allumée' : on === false ? 'éteinte' : 'état inconnu'}`;
   } catch (e) { m.textContent = '⚠️ ' + e.message; }
 });
-[['cfgOctoUrl', 'octoUrl'], ['cfgOctoKey', 'octoKey'], ['cfgCam', 'cam'], ['cfgTvToken', 'tvToken']].forEach(([id, k]) =>
-  $(id).addEventListener('change', () => { cfg[k] = $(id).value.trim(); saveCfg(); if (k.startsWith('octo')) refreshPrinter(true); }));
+[['cfgOctoUrl', 'octoUrl'], ['cfgOctoKey', 'octoKey'], ['cfgCam', 'cam'], ['cfgTvToken', 'tvToken'], ['cfgCamSrc', 'camSrc'], ['cfgCamEntity', 'camEntity']].forEach(([id, k]) =>
+  $(id).addEventListener('change', () => {
+    cfg[k] = $(id).value.trim(); saveCfg();
+    if (k.startsWith('cam')) { haCam = { url: '', at: 0 }; camFails = 0; }
+    if (k.startsWith('octo')) refreshPrinter(true);
+  }));
 [['cfgLevelMode', 'mode'], ['cfgLevelDays', 'days'], ['cfgLevelPrints', 'prints']].forEach(([id, k]) => $(id).addEventListener('change', () => {
   const v = $(id).value;
   cfg.level = { ...levelCfg(), [k]: k === 'mode' ? v : Math.max(1, Math.min(365, Math.round(+v) || LEVEL_DEF[k])) };

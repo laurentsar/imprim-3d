@@ -152,7 +152,13 @@
         <button id="cfgTest">✅ Tester</button>
       </div>
       <p id="cfgOctoMsg" class="small muted"></p>
-      <label class="fld">Caméra (image fixe)<input id="cfgCam" type="url" placeholder="http://192.168.1.91:5001/snapshot" /></label>
+      <label class="fld">Caméra<select id="cfgCamSrc">
+        <option value="ha">Caméra du caisson via Home Assistant (empreinte)</option>
+        <option value="url">Adresse d'image fixe (téléphone OctoPrint…)</option>
+      </select></label>
+      <label class="fld">Entité caméra Home Assistant<input id="cfgCamEntity" type="text" placeholder="camera.imprimante_3d_locale" /></label>
+      <label class="fld">Adresse d'image fixe<input id="cfgCam" type="url" placeholder="http://192.168.1.91:5001/snapshot" /></label>
+      <p class="small muted">Home Assistant : adresse et jeton de ⚙️ Prise ; l'empreinte est redemandée au plus toutes les 10 min pendant qu'on regarde.</p>
     </div>
     <div class="card">
       <h3>🔌 Prise de l'imprimante</h3>
@@ -403,7 +409,7 @@
   <script src="vendor/jszip.min.js"></script>
   <script>
     window.UPDATE_REPO = 'laurentsar/imprim-3d';
-    window.APP_VERSION = '1.35';
+    window.APP_VERSION = '1.36';
   </script>
   <script type="module" src="app.js"></script>
   <script src="update-check.js"></script>
