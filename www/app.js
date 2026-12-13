@@ -2363,12 +2363,43 @@ function camSource() {
   }
   return haCam.url;
 }
+// Dans l'APK, l'image est lue en natif (CapacitorHttp, jeton en en-tête) puis
+// affichée en data: URL — la balise <img> de la WebView n'arrivait pas à
+// charger l'adresse /api/camera_proxy de HA (« Chargement de l'image… » sans fin).
+const capHttp = () => { const C = window.Capacitor; return C && C.isNativePlatform && C.isNativePlatform() && C.Plugins && C.Plugins.CapacitorHttp; };
+async function camNativeShot() {
+  const tok = bioOn() ? bio.token() : plainHaToken();
+  const url = haUrl(cfg);
+  if (!url) throw new Error('adresse Home Assistant manquante (⚙️ Réglages › Prise)');
+  if (!tok) { if (!$('camUnlock')) camAskUnlock(); return null; }
+  const ent = String(cfg.camEntity || CAM_ENTITY).trim();
+  let timer;
+  const r = await Promise.race([
+    capHttp().request({ url: url + '/api/camera_proxy/' + encodeURIComponent(ent) + '?_=' + Date.now(), method: 'GET',
+      headers: { Authorization: 'Bearer ' + tok }, responseType: 'blob', connectTimeout: 10000, readTimeout: 15000 }),
+    new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('pas de réponse de Home Assistant en 20 s')), 20000); }),
+  ]).finally(() => clearTimeout(timer));
+  if (r.status === 404) throw new Error(`caméra « ${ent} » introuvable dans Home Assistant (⚙️ Réglages › OctoPrint)`);
+  if (r.status === 401) throw new Error('jeton Home Assistant refusé (⚙️ Réglages › Prise)');
+  if (r.status !== 200) throw new Error('Home Assistant : erreur ' + r.status + ' (mode privé ?)');
+  const b64 = typeof r.data === 'string' ? r.data.replace(/\s+/g, '') : '';
+  if (b64.length < 1000) throw new Error('image vide reçue');
+  return 'data:image/jpeg;base64,' + b64;
+}
+function refreshCamNative() {
+  camBusy = true;
+  camNativeShot()
+    .then(src => { if (!src) return; camFails = 0; $('camImg').src = src; $('camMsg').textContent = '🔴 en direct · ' + new Date().toLocaleTimeString('fr-FR'); })
+    .catch(e => { camFails++; $('camMsg').textContent = '⚠️ Caméra : ' + ((e && e.message) || e) + (camFails > 1 ? ` (essai ${camFails})` : ''); })
+    .finally(() => { camBusy = false; });
+}
 function refreshCam() {
   const printing = lastPr.active && Date.now() - (lastPr.at || 0) < 20000;
   const show = curTab === 'printer' && (camSrc() === 'ha' || !!cfg.cam) && printing;
   $('camCard').hidden = !show;
   if (!show && $('camImg').src) { $('camImg').removeAttribute('src'); $('camMsg').textContent = '📷 Chargement…'; }
   if (!show || document.hidden || camBusy) return;
+  if (camSrc() === 'ha' && capHttp()) return refreshCamNative();
   const src = camSource();
   if (!src) return;
   camBusy = true;
