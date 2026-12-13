@@ -315,8 +315,8 @@ export class Viewer {
     gg.setAttribute('position', this._layers.geometry.getAttribute('position'));
     this._ghost = new THREE.LineSegments(gg, new THREE.LineBasicMaterial({ color: 0x64748b, transparent: true, opacity: 0.12 }));
     this.scene.add(this._ghost);
-    this._tip = new THREE.Mesh(new THREE.SphereGeometry(2.2, 12, 8), new THREE.MeshBasicMaterial({ color: 0xef4444 }));
-    this.scene.add(this._tip);
+    this._nozzle = new THREE.Mesh(new THREE.SphereGeometry(2.2, 12, 8), new THREE.MeshBasicMaterial({ color: 0xef4444 }));
+    this.scene.add(this._nozzle);
     this.setDrawCount(0);
   }
   setDrawCount(nv) {
@@ -324,14 +324,14 @@ export class Viewer {
     const p = this._layersData.pos;
     nv = Math.max(0, Math.min(nv, p.length / 3));
     this._layers.geometry.setDrawRange(0, nv);
-    if (this._tip) {
-      this._tip.visible = nv > 0;
-      if (nv > 0) this._tip.position.set(p[nv * 3 - 3], p[nv * 3 - 2], p[nv * 3 - 1]);
+    if (this._nozzle) {
+      this._nozzle.visible = nv > 0;
+      if (nv > 0) this._nozzle.position.set(p[nv * 3 - 3], p[nv * 3 - 2], p[nv * 3 - 1]);
     }
   }
   hideLayers() {
     if (this._ghost) { this.scene.remove(this._ghost); this._ghost.material.dispose(); this._ghost = null; }
-    if (this._tip) { this.scene.remove(this._tip); this._tip.geometry.dispose(); this._tip.material.dispose(); this._tip = null; }
+    if (this._nozzle) { this.scene.remove(this._nozzle); this._nozzle.geometry.dispose(); this._nozzle.material.dispose(); this._nozzle = null; }
     if (!this._layers) return;
     this.scene.remove(this._layers);
     this._layers.geometry.dispose(); this._layers.material.dispose();
