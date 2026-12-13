@@ -15,7 +15,7 @@ const isNative = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
 // ---------------- réglages ----------------
 const CFG_KEY = 'imprim3d:cfg';
 const cfg = Object.assign({
-  octoUrl: '', octoKey: '', cam: '', tvToken: '', bed: 220,   // adresses saisies dans ⚙️ (aucune IP dans le code)
+  octoUrl: '', octoKey: '', tvToken: '', bed: 220,   // adresses saisies dans ⚙️ (aucune IP dans le code)
   extruder: 'direct',   // direct drive par défaut (rétraction courte) ; Bowden dans ⚙️ Tranchage
   // Prise de l'imprimante : Home Assistant par défaut (« Aucune » dans ⚙️ pour masquer le bouton).
   plugType: 'ha', plugEntity: 'switch.prise_imprimante_3d',
@@ -2219,7 +2219,7 @@ $('rSave').addEventListener('click', async () => {
 });
 
 // ---------------- imprimante ----------------
-let prTimer = null, prBusy = false, camTimer = null;
+let prTimer = null, prBusy = false;
 let awayAt = 0;
 let lastPr = { active: false, tool: 0 };
 // ---- vue 3D de l'avancement réel ----
@@ -2337,123 +2337,18 @@ async function refreshPrinter(force) {
     }
   } finally { prBusy = false; }
 }
-// Caméra : image rafraîchie toutes les 2 s, indépendamment d'OctoPrint.
-// L'image suivante n'est demandée qu'une fois la précédente chargée (ou en échec).
-let camBusy = false, camFails = 0;
-// Caméra seulement pendant une impression (ou une pause) : le téléphone
-// OctoPrint n'est pas sollicité le reste du temps. État vieux de > 20 s = arrêt.
-// Caméra LSC du caisson via Home Assistant (par défaut si HA est réglé) :
-// l'appli lit l'attribut entity_picture de la caméra (/api/camera_proxy/…?token=…),
-// un jeton propre à la caméra que HA renouvelle toutes les 5 min (l'ancien reste
-// valable 5 min de plus). Le jeton HA, lui, vient du verrou empreinte : il ne sert
-// qu'à relire cet attribut, au plus toutes les 4 min ; sans lui (verrouillé),
-// l'image continue tant que le jeton caméra vaut, puis 👆 redemande l'empreinte.
-// Caméra du caisson (flux local). La version tournée par HA (ffmpeg) relançait
-// une connexion à chaque image et cassait l'affichage : retour à l'entité d'origine,
-// quart de tour fait ici en CSS (.cam-rot).
-const CAM_ENTITY = 'camera.imprimante_3d_locale';
-if (cfg.camEntity === 'camera.imprimante_3d_tournee') { cfg.camEntity = CAM_ENTITY; saveCfg(); }
-const camSrc = () => cfg.camSrc || (haUrl(cfg) ? 'ha' : 'url');
-let haCam = { url: '', at: 0 }, haCamBusy = false;
-async function haCamRefresh() {
-  const tok = bioOn() ? bio.token() : plainHaToken();
-  const url = haBase();
-  if (!url) throw new Error('adresse Home Assistant manquante (⚙️ Réglages › Prise)');
-  if (!tok) return false;
-  const ent = String(cfg.camEntity || CAM_ENTITY).trim();
-  // délai max 10 s (CapacitorHttp ignore AbortSignal) : une requête perdue, par
-  // ex. pendant un redémarrage de HA, bloquait la caméra sur « Chargement… »
-  let timer;
-  const r = await Promise.race([
-    fetch(url + '/api/states/' + encodeURIComponent(ent), { headers: { Authorization: 'Bearer ' + tok } }),
-    new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('Home Assistant ne répond pas (caméra)')), 10000); }),
-  ]).finally(() => clearTimeout(timer));
-  if (r.status === 404) throw new Error(`caméra « ${ent} » introuvable dans Home Assistant (⚙️ Réglages › OctoPrint)`);
-  if (!r.ok) throw new Error('Home Assistant : erreur ' + r.status);
-  const pic = (await r.json())?.attributes?.entity_picture;
-  if (!pic) throw new Error('la caméra ne donne pas d\'image (mode privé ?)');
-  haCam = { url: url + pic, at: Date.now() };
-  return true;
+// Caméra : plus dans l'appli (flux peu fiable sur mobile) → lien vers le tableau
+// de bord Imprimante 3D de Home Assistant, par l'adresse Nabu Casa si elle est
+// réglée (marche aussi hors de la maison), sinon l'adresse locale.
+const HA_DASH = '/dashboard-imprimante-3d/p';
+function camHaLink() {
+  const base = haExt() || haUrl(cfg);
+  return base ? base + HA_DASH : '';
 }
-function camAskUnlock() {
-  $('camImg').removeAttribute('src');
-  $('camMsg').innerHTML = '🔒 Caméra verrouillée — <button type="button" class="linkish" id="camUnlock">👆 Voir la caméra</button>';
-  $('camUnlock').onclick = async () => {
-    try {
-      await unlockHa();
-      $('camMsg').textContent = '📷 Chargement…';
-      if (!(await haCamRefresh())) throw new Error('jeton Home Assistant manquant (⚙️ Réglages › Prise)');
-      camFails = 0; refreshCam();
-    } catch (e) { $('camMsg').textContent = '⚠️ ' + e.message; }
-  };
-}
-function camSource() {
-  if (camSrc() !== 'ha') return cfg.cam;
-  const age = Date.now() - haCam.at;
-  if (age > 9 * 60e3) haCam.url = '';                 // jeton caméra sûrement périmé
-  if ((!haCam.url || age > 4 * 60e3) && !haCamBusy) {
-    haCamBusy = true;
-    haCamRefresh()
-      .then(ok => { if (!ok && !$('camUnlock')) camAskUnlock(); else if (ok) $('camMsg').textContent = '📷 Chargement de l\'image…'; })
-      .catch(e => { $('camMsg').textContent = '⚠️ ' + e.message; })
-      .finally(() => { haCamBusy = false; });
-  }
-  return haCam.url;
-}
-// Dans l'APK, l'image est lue en natif (CapacitorHttp, jeton en en-tête) puis
-// affichée en data: URL — la balise <img> de la WebView n'arrivait pas à
-// charger l'adresse /api/camera_proxy de HA (« Chargement de l'image… » sans fin).
-const capHttp = () => { const C = window.Capacitor; return C && C.isNativePlatform && C.isNativePlatform() && C.Plugins && C.Plugins.CapacitorHttp; };
-async function camNativeShot() {
-  const tok = bioOn() ? bio.token() : plainHaToken();
-  const url = haBase();
-  if (!url) throw new Error('adresse Home Assistant manquante (⚙️ Réglages › Prise)');
-  if (!tok) { if (!$('camUnlock')) camAskUnlock(); return null; }
-  const ent = String(cfg.camEntity || CAM_ENTITY).trim();
-  let timer;
-  const r = await Promise.race([
-    capHttp().request({ url: url + '/api/camera_proxy/' + encodeURIComponent(ent) + '?_=' + Date.now(), method: 'GET',
-      headers: { Authorization: 'Bearer ' + tok }, responseType: 'blob', connectTimeout: 10000, readTimeout: 15000 }),
-    new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('pas de réponse de Home Assistant en 20 s')), 20000); }),
-  ]).finally(() => clearTimeout(timer));
-  if (r.status === 404) throw new Error(`caméra « ${ent} » introuvable dans Home Assistant (⚙️ Réglages › OctoPrint)`);
-  if (r.status === 401) throw new Error('jeton Home Assistant refusé (⚙️ Réglages › Prise)');
-  if (r.status !== 200) throw new Error('Home Assistant : erreur ' + r.status + ' (mode privé ?)');
-  const b64 = typeof r.data === 'string' ? r.data.replace(/\s+/g, '') : '';
-  if (b64.length < 1000) throw new Error('image vide reçue');
-  return 'data:image/jpeg;base64,' + b64;
-}
-function refreshCamNative() {
-  camBusy = true;
-  camNativeShot()
-    .then(src => { if (!src) return; camFails = 0; $('camImg').src = src; $('camMsg').textContent = '🔴 en direct · ' + new Date().toLocaleTimeString('fr-FR'); })
-    .catch(e => { camFails++; $('camMsg').textContent = '⚠️ Caméra : ' + ((e && e.message) || e) + (camFails > 1 ? ` (essai ${camFails})` : ''); })
-    .finally(() => { camBusy = false; });
-}
-function refreshCam() {
-  const printing = lastPr.active && Date.now() - (lastPr.at || 0) < 20000;
-  const show = curTab === 'printer' && (camSrc() === 'ha' || !!cfg.cam) && printing;
-  $('camCard').hidden = !show;
-  if (!show && $('camImg').src) { $('camImg').removeAttribute('src'); $('camMsg').textContent = '📷 Chargement…'; }
-  if (!show || document.hidden || camBusy) return;
-  if (camSrc() === 'ha' && capHttp()) return refreshCamNative();
-  const src = camSource();
-  if (!src) return;
-  camBusy = true;
-  const im = new Image();
-  const stop = setTimeout(() => im.onerror(), 8000);
-  im.onload = () => { clearTimeout(stop); camBusy = false; camFails = 0; $('camImg').src = im.src; $('camMsg').textContent = '🔴 en direct · ' + new Date().toLocaleTimeString('fr-FR'); };
-  im.onerror = () => { clearTimeout(stop); camBusy = false; im.onload = im.onerror = null;
-    if (camFails === 0) $('camMsg').textContent = '📷 Image pas encore reçue, nouvel essai…';
-    if (++camFails >= 2) {
-    if (camSrc() === 'ha' && haCam.url === src) { haCam.url = ''; haCam.at = 0; return; }   // jeton caméra périmé → relu (ou 👆)
-    $('camMsg').textContent = camSrc() === 'ha' ? '⚠️ Caméra injoignable (mode privé, ou hors de la maison sans VPN ?)' : '⚠️ Caméra injoignable (téléphone à la maison ou VPN actif ?)';
-  } };
-  im.src = src + (src.includes('?') ? '&' : '?') + '_=' + Date.now();
-}
-$('camImg').addEventListener('click', () => {
-  if (document.fullscreenElement) document.exitFullscreen();
-  else if ($('camCard').requestFullscreen) $('camCard').requestFullscreen().catch(() => {});
+$('camHaBtn').addEventListener('click', () => {
+  const u = camHaLink();
+  if (!u) return toast('Règle l\'adresse de Home Assistant dans ⚙️ Réglages › Prise', 5000);
+  openExternal(u);
 });
 function setChip(cls, txt) {
   const c = $('printerChip');
@@ -2665,14 +2560,11 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && bio
 function startPolling() {
   clearInterval(prTimer);
   prTimer = setInterval(() => { if (!document.hidden) refreshPrinter(false); }, 6000);
-  clearInterval(camTimer);
-  camTimer = setInterval(refreshCam, 2000);
-  refreshCam();
 }
 
 // ---------------- réglages ----------------
 function loadCfgForm() {
-  $('cfgOctoUrl').value = cfg.octoUrl; $('cfgOctoKey').value = cfg.octoKey; $('cfgCam').value = cfg.cam; $('cfgCamSrc').value = camSrc(); $('cfgCamEntity').value = cfg.camEntity || CAM_ENTITY;
+  $('cfgOctoUrl').value = cfg.octoUrl; $('cfgOctoKey').value = cfg.octoKey;
   $('cfgTvToken').value = cfg.tvToken; $('cfgBed').value = cfg.bed; $('cfgExtruder').value = cfg.extruder;
   { const L = levelCfg(); $('cfgLevelMode').value = L.mode; $('cfgLevelDays').value = L.days; $('cfgLevelPrints').value = L.prints; $('cfgLevelAuto').hidden = L.mode !== 'auto'; }
   showLevelInfo();
@@ -2792,10 +2684,9 @@ $('cfgPlugTest').addEventListener('click', async () => {
     m.textContent = `✅ ${p.label} : prise ${on === true ? 'allumée' : on === false ? 'éteinte' : 'état inconnu'}`;
   } catch (e) { m.textContent = '⚠️ ' + e.message; }
 });
-[['cfgOctoUrl', 'octoUrl'], ['cfgOctoKey', 'octoKey'], ['cfgCam', 'cam'], ['cfgTvToken', 'tvToken'], ['cfgCamSrc', 'camSrc'], ['cfgCamEntity', 'camEntity']].forEach(([id, k]) =>
+[['cfgOctoUrl', 'octoUrl'], ['cfgOctoKey', 'octoKey'], ['cfgTvToken', 'tvToken']].forEach(([id, k]) =>
   $(id).addEventListener('change', () => {
     cfg[k] = $(id).value.trim(); saveCfg();
-    if (k.startsWith('cam')) { haCam = { url: '', at: 0 }; camFails = 0; }
     if (k.startsWith('octo')) refreshPrinter(true);
   }));
 [['cfgLevelMode', 'mode'], ['cfgLevelDays', 'days'], ['cfgLevelPrints', 'prints']].forEach(([id, k]) => $(id).addEventListener('change', () => {

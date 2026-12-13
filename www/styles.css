@@ -99,7 +99,6 @@ button.ghost { background: transparent; }
 .job-name { font-weight: 600; margin-bottom: 6px; word-break: break-word; }
 .bar { height: 8px; background: var(--panel2); border-radius: 99px; overflow: hidden; }
 .bar i { display: block; height: 100%; width: 0; background: var(--acc); transition: width .3s; }
-#camImg { width: 100%; border-radius: 10px; display: block; background: #000; min-height: 120px; }
 
 .sheet { position: fixed; inset: 0; background: var(--bg); z-index: 20; display: flex; flex-direction: column; }
 .sheet[hidden] { display: none; }
@@ -152,8 +151,6 @@ button.ghost { background: transparent; }
 .mcard .fav.on { background: rgba(245, 158, 11, .25); border-color: var(--acc); }
 .fav-btn.on { color: var(--acc); }
 #libSeg { margin-bottom: 10px; }
-#camCard:fullscreen { background: #000; display: flex; flex-direction: column; justify-content: center; }
-#camCard:fullscreen #camImg { object-fit: contain; max-height: 92vh; }
 .item img[data-zoom] { cursor: zoom-in; }
 .item img, .item .ph { width: 64px; height: 64px; }
 .gallery img { cursor: zoom-in; }
@@ -321,9 +318,3 @@ button.ghost { background: transparent; }
 #libList .item.sel .libchk { background: var(--acc2, #3b82f6); }
 #libMultiBtn.on { background: var(--acc2, #3b82f6); color: #fff; }
 .live-wrap { margin-top: 10px; }
-/* caméra du caisson montée de côté : quart de tour à droite (image 16:9 → cadre 9:16) */
-.cam-rot { position: relative; overflow: hidden; aspect-ratio: 9 / 16; border-radius: 10px; background: #000; }
-.cam-rot #camImg { position: absolute; top: 50%; left: 50%; width: calc(100% * 16 / 9); height: auto; min-height: 0;
-  border-radius: 0; transform: translate(-50%, -50%) rotate(90deg); }
-#camCard:fullscreen .cam-rot { height: 92vh; width: auto; margin: 0 auto; }
-#camCard:fullscreen .cam-rot #camImg { width: 92vh; max-height: none; }
