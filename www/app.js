@@ -2324,7 +2324,13 @@ async function haCamRefresh() {
   if (!url) throw new Error('adresse Home Assistant manquante (⚙️ Réglages › Prise)');
   if (!tok) return false;
   const ent = String(cfg.camEntity || CAM_ENTITY).trim();
-  const r = await fetch(url + '/api/states/' + encodeURIComponent(ent), { headers: { Authorization: 'Bearer ' + tok } });
+  // délai max 10 s (CapacitorHttp ignore AbortSignal) : une requête perdue, par
+  // ex. pendant un redémarrage de HA, bloquait la caméra sur « Chargement… »
+  let timer;
+  const r = await Promise.race([
+    fetch(url + '/api/states/' + encodeURIComponent(ent), { headers: { Authorization: 'Bearer ' + tok } }),
+    new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('Home Assistant ne répond pas (caméra)')), 10000); }),
+  ]).finally(() => clearTimeout(timer));
   if (r.status === 404) throw new Error(`caméra « ${ent} » introuvable dans Home Assistant (⚙️ Réglages › OctoPrint)`);
   if (!r.ok) throw new Error('Home Assistant : erreur ' + r.status);
   const pic = (await r.json())?.attributes?.entity_picture;
@@ -2351,7 +2357,7 @@ function camSource() {
   if ((!haCam.url || age > 4 * 60e3) && !haCamBusy) {
     haCamBusy = true;
     haCamRefresh()
-      .then(ok => { if (!ok && !haCam.url && !$('camUnlock')) camAskUnlock(); })
+      .then(ok => { if (!ok && !$('camUnlock')) camAskUnlock(); else if (ok) $('camMsg').textContent = '📷 Chargement de l\'image…'; })
       .catch(e => { $('camMsg').textContent = '⚠️ ' + e.message; })
       .finally(() => { haCamBusy = false; });
   }
@@ -2369,7 +2375,9 @@ function refreshCam() {
   const im = new Image();
   const stop = setTimeout(() => im.onerror(), 8000);
   im.onload = () => { clearTimeout(stop); camBusy = false; camFails = 0; $('camImg').src = im.src; $('camMsg').textContent = '🔴 en direct · ' + new Date().toLocaleTimeString('fr-FR'); };
-  im.onerror = () => { clearTimeout(stop); camBusy = false; im.onload = im.onerror = null; if (++camFails >= 2) {
+  im.onerror = () => { clearTimeout(stop); camBusy = false; im.onload = im.onerror = null;
+    if (camFails === 0) $('camMsg').textContent = '📷 Image pas encore reçue, nouvel essai…';
+    if (++camFails >= 2) {
     if (camSrc() === 'ha' && haCam.url === src) { haCam.url = ''; haCam.at = 0; return; }   // jeton caméra périmé → relu (ou 👆)
     $('camMsg').textContent = camSrc() === 'ha' ? '⚠️ Caméra injoignable (mode privé, ou hors de la maison sans VPN ?)' : '⚠️ Caméra injoignable (téléphone à la maison ou VPN actif ?)';
   } };
