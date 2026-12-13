@@ -213,7 +213,7 @@ let libFilter = null;
 // récent d'abord, un groupe prenant la date de son fichier le plus récent.
 const libGroupsOpen = new Set();
 const libItemHTML = m => `
-    <div class="item" data-id="${esc(m.id)}">
+    <div class="item${libSel && libSel.has(m.id) ? ' sel' : ''}" data-id="${esc(m.id)}">${libSel ? `<span class="libchk">${libSel.has(m.id) ? '✓' : ''}</span>` : ''}
       ${m.preview ? `<img src="${esc(m.preview)}" alt="" loading="lazy" data-zoom title="Agrandir">` : `<div class="ph" data-zoom title="Vue 3D">${m.noThumb ? '🧊' : '⏳'}</div>`}
       <div class="body"><div class="name">${esc(m.name)}</div>
         <div class="meta">${esc(m.model || '')}${m.model ? ' · ' : ''}${fmtSize(m.size)} · ${new Date(m.date).toLocaleDateString('fr-FR')}</div></div>
@@ -245,6 +245,51 @@ function libHTML(all) {
     </details>`;
   }).join('');
 }
+// 🧩 Plusieurs pièces : cocher des fichiers puis « Trancher ensemble » → un seul
+// plateau, chaque pièce posée à plat, tournée pour tenir le moins de place,
+// placement optimisé (voir shelfPack).
+let libSel = null;
+function libSelBar() {
+  $('libSelBar').hidden = !libSel;
+  $('libMultiBtn').classList.toggle('on', !!libSel);
+  $('libList').classList.toggle('selecting', !!libSel);
+  if (!libSel) return;
+  $('libSelN').textContent = libSel.size ? `${libSel.size} fichier${libSel.size > 1 ? 's' : ''} coché${libSel.size > 1 ? 's' : ''}` : 'Coche les fichiers à imprimer ensemble';
+  $('libSelGo').disabled = libSel.size < 1;
+}
+async function sliceTogether() {
+  const ids = [...libSel];
+  const ms = (await Promise.all(ids.map(id => DB.get(id)))).filter(Boolean);
+  if (!ms.length) return;
+  $('libSelGo').disabled = true; $('libSelGo').textContent = '⏳ Préparation…';
+  try {
+    const items = [];
+    for (const m of ms.slice(0, -1)) {
+      const { objects } = await loadModel(m.name, m.data);
+      const raw = objects.length > 1 ? concat(objects.map(o => o.tris)) : objects[0].tris;
+      const rot = m.src === 'litho' ? [0, 0, 0] : initialRotation(raw);
+      let tris = prepare(raw, { rot, scale: [100, 100, 100] });
+      const az = compactRotZ(tris);
+      if (az) { rot[2] = normDeg((rot[2] || 0) + az); tris = prepare(raw, { rot, scale: [100, 100, 100] }); }
+      const sz = bounds(tris).size, lim = bedLim();
+      if (sz.some((d, k) => d > lim[k] + 0.05)) { toast(`⚠️ « ${m.name} » trop grand pour le plateau : ignoré`, 4000); continue; }
+      items.push({ name: m.name, tris, count: 1, data: m.data, model: m.model, litho: m.src === 'litho', rot, scale: [100, 100, 100], sel: objects.length > 1 ? -1 : 0 });
+    }
+    const last = ms[ms.length - 1];
+    libSel = null; libSelBar(); renderLibrary();
+    plateCarry = items.length ? items : null;
+    openAtelier(last.name, last.data, last.model || '', { litho: last.src === 'litho' });
+    if (items.length) toast(`🧩 ${items.length + 1} pièces sur le plateau, placement optimisé`, 3500);
+  } catch (e) {
+    toast('⚠️ ' + e.message, 5000);
+  } finally {
+    $('libSelGo').disabled = false; $('libSelGo').textContent = '✂️ Trancher ensemble';
+  }
+}
+$('libMultiBtn').addEventListener('click', () => { libSel = libSel ? null : new Set(); libSelBar(); renderLibrary(); });
+$('libSelCancel').addEventListener('click', () => { libSel = null; libSelBar(); renderLibrary(); });
+$('libSelGo').addEventListener('click', sliceTogether);
+
 async function renderLibrary() {
   let all = [];
   try { all = (await DB.all()).sort((a, b) => b.date - a.date); } catch (e) { toast('Stockage local indisponible'); }
@@ -285,6 +330,19 @@ $('libList').addEventListener('toggle', e => {
   if (d) { if (d.open) libGroupsOpen.add(d.dataset.g); else libGroupsOpen.delete(d.dataset.g); }
 }, true);
 $('libList').addEventListener('click', async e => {
+  // mode « 🧩 Plusieurs pièces » : un appui coche / décoche le fichier
+  if (libSel) {
+    const it = e.target.closest('.item');
+    if (it && !e.target.closest('[data-gdel]')) {
+      e.preventDefault(); e.stopPropagation();
+      const id = it.dataset.id;
+      if (libSel.has(id)) libSel.delete(id); else libSel.add(id);
+      it.classList.toggle('sel', libSel.has(id));
+      const c = it.querySelector('.libchk'); if (c) c.textContent = libSel.has(id) ? '✓' : '';
+      libSelBar();
+      return;
+    }
+  }
   const gd = e.target.closest('[data-gdel]');
   if (gd) {
     e.preventDefault(); e.stopPropagation();
@@ -1157,6 +1215,10 @@ async function openAtelier(name, data, model = '', { litho = false, replace = fa
     // Pièces mécaniques : plus grande face à plat, sauf si l'orientation du
     // fichier tient mieux au plateau. Lithophane : orientation voulue (debout).
     A.rot = litho ? [0, 0, 0] : initialRotation(currentRaw());
+    if (!litho && A.others.length && !restore) {
+      const az = compactRotZ(prepare(currentRaw(), { rot: A.rot, scale: A.scale }));
+      if (az) A.rot[2] = normDeg((A.rot[2] || 0) + az);
+    }
     if (litho) applyLithoPreset();
     if (restore) { A.rot = [...restore.rot]; A.scale = [...restore.scale]; A.copies = restore.copies || 1; A.sel = restore.sel ?? A.sel; $('aObj').value = String(A.sel); }
     updateMesh();
@@ -1299,9 +1361,9 @@ const plateCount = () => (A.copies || 1) + (A.others || []).reduce((t, o) => t +
 // largeur » puis toutes « en profondeur » (tournées de 90°). null si ça déborde.
 function shelfPack(rects, strict = true) {
   const W = cfg.bed - 4, g = COPY_GAP;
-  const tries = [r => false, r => r.h > r.w, r => r.w > r.h];
-  let best = null;
-  for (const turn of tries) {
+  const cands = [];
+  // a) étagères (pièces telles quelles / toutes en largeur / toutes en profondeur)
+  for (const turn of [r => false, r => r.h > r.w, r => r.w > r.h]) {
     const rs = rects.map(r => (turn(r) ? { ...r, w: r.h, h: r.w, r90: true } : { ...r, r90: false }))
       .sort((a, b) => b.h - a.h || b.w - a.w);
     let x = 0, y = 0, rowH = 0, ok = true;
@@ -1312,12 +1374,71 @@ function shelfPack(rects, strict = true) {
       out.push({ ...r, x, y });
       x += r.w + g; rowH = Math.max(rowH, r.h);
     }
-    const depth = y + rowH;
-    if (y + rowH > W) ok = false;
-    if (ok) return out;
-    if (!strict && (!best || depth < best.depth)) best = { out, depth };
+    cands.push({ out, depth: y + rowH, ok: ok && y + rowH <= W });
   }
-  return strict ? null : best.out;
+  // b) « skyline » : chaque pièce à la position la plus basse puis la plus à gauche,
+  // en essayant les deux sens (0° / 90°) ; plusieurs ordres de pose.
+  const orders = [
+    (a, b) => b.w * b.h - a.w * a.h,
+    (a, b) => Math.max(b.w, b.h) - Math.max(a.w, a.h),
+    (a, b) => b.h - a.h,
+    (a, b) => b.w - a.w,
+  ];
+  for (const ord of orders) {
+    const rs = [...rects].sort(ord);
+    let sky = [{ x: 0, w: W + g, y: 0 }], ok = true, depth = 0;
+    const out = [];
+    for (const r of rs) {
+      let best = null;
+      for (const [rw0, rh0, r90] of [[r.w, r.h, false], [r.h, r.w, true]]) {
+        const rw = rw0 + g, rh = rh0 + g;
+        for (let i = 0; i < sky.length; i++) {
+          const x = sky[i].x;
+          if (x + rw > W + g + 1e-6) break;
+          let y = 0, j = i, cov = 0;
+          while (cov < rw - 1e-6 && j < sky.length) { y = Math.max(y, sky[j].y); cov = sky[j].x + sky[j].w - x; j++; }
+          if (cov < rw - 1e-6) continue;
+          const sc = [y + rh, x];
+          if (!best || sc[0] < best.sc[0] - 1e-6 || (Math.abs(sc[0] - best.sc[0]) < 1e-6 && sc[1] < best.sc[1])) best = { x, y, rw, rh, r90, sc, w: rw0, h: rh0 };
+        }
+      }
+      if (!best) { ok = false; break; }
+      out.push({ ...r, x: best.x, y: best.y, w: best.w, h: best.h, r90: best.r90 });
+      depth = Math.max(depth, best.y + best.rh - g);
+      // mise à jour de la ligne d'horizon
+      const nx0 = best.x, nx1 = best.x + best.rw, ns = [];
+      for (const sg of sky) {
+        const s0 = sg.x, s1 = sg.x + sg.w;
+        if (s1 <= nx0 || s0 >= nx1) { ns.push(sg); continue; }
+        if (s0 < nx0) ns.push({ x: s0, w: nx0 - s0, y: sg.y });
+        if (s1 > nx1) ns.push({ x: nx1, w: s1 - nx1, y: sg.y });
+      }
+      ns.push({ x: nx0, w: best.rw, y: best.y + best.rh });
+      ns.sort((a, b) => a.x - b.x);
+      sky = [];
+      for (const sg of ns) { const l = sky[sky.length - 1]; if (l && Math.abs(l.y - sg.y) < 1e-6) l.w += sg.w; else sky.push({ ...sg }); }
+    }
+    if (out.length === rects.length) cands.push({ out, depth, ok: ok && depth <= W });
+  }
+  const fit = cands.filter(c => c.ok).sort((a, b) => a.depth - b.depth);
+  if (fit.length) return fit[0].out;
+  return strict ? null : cands.sort((a, b) => a.depth - b.depth)[0].out;
+}
+// Pièce ajoutée au plateau : angle sur le plateau (pas de 5°) qui réduit son emprise.
+function compactRotZ(tris) {
+  const step = Math.max(1, Math.floor(tris.length / 3 / 30000)) * 3;
+  let best = { a: 0, area: Infinity };
+  for (let a = 0; a < 90; a += 5) {
+    const r = a * Math.PI / 180, c = Math.cos(r), sn = Math.sin(r);
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (let i = 0; i < tris.length; i += step) {
+      const x = tris[i] * c - tris[i + 1] * sn, y = tris[i] * sn + tris[i + 1] * c;
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+    }
+    const area = (x1 - x0) * (y1 - y0);
+    if (area < best.area * 0.97) best = { a, area };   // garde 0° sauf gain réel (> 3 %)
+  }
+  return best.a;
 }
 const footprint = tris => { const b = bounds(tris); return { w: b.size[0], h: b.size[1] }; };
 function placeParts(placed) {
@@ -2069,6 +2190,56 @@ $('rSave').addEventListener('click', async () => {
 let prTimer = null, prBusy = false, camTimer = null;
 let awayAt = 0;
 let lastPr = { active: false, tool: 0 };
+// ---- vue 3D de l'avancement réel ----
+// Le G-code en cours est relu depuis OctoPrint, puis dessiné jusqu'à l'octet
+// qu'OctoPrint a réellement envoyé à l'imprimante (progress.filepos) : la pièce
+// se construit à l'écran comme sur le plateau (rafraîchi toutes les 6 s).
+const LIVE = { path: null, data: null, viewer: null, loading: false, err: '' };
+function stopLive() {
+  if (LIVE.viewer) { LIVE.viewer.dispose(); LIVE.viewer = null; }
+  LIVE.path = null; LIVE.data = null; LIVE.err = '';
+  $('liveWrap').hidden = true; $('liveInfo').hidden = true;
+}
+async function updateLive(op, job) {
+  const f = job?.job?.file;
+  if (!f || f.origin !== 'local' || !f.path) return stopLive();
+  if (LIVE.path !== f.path) {
+    stopLive();
+    LIVE.path = f.path;
+  }
+  $('liveInfo').hidden = false;
+  if (!LIVE.data) {
+    if (LIVE.loading || LIVE.err) { if (LIVE.err) $('liveInfo').textContent = '⚠️ Vue 3D indisponible : ' + LIVE.err; return; }
+    LIVE.loading = true;
+    $('liveInfo').textContent = '⏳ Chargement du G-code pour la vue 3D…';
+    try {
+      if (!gcodePrev) gcodePrev = await import('./gcode-preview.js');
+      const text = await op.download(f.path);
+      const d = gcodePrev.parseGcode(text, cfg.bed);
+      if (LIVE.path !== f.path) return;
+      if (!d.layerEnd.length) throw new Error('aucune couche lisible');
+      LIVE.data = d;
+    } catch (e) { LIVE.err = e.message; $('liveInfo').textContent = '⚠️ Vue 3D indisponible : ' + e.message; return; }
+    finally { LIVE.loading = false; }
+  }
+  const d = LIVE.data;
+  if (!LIVE.viewer && curTab === 'printer') {
+    $('liveWrap').hidden = false;
+    try {
+      const { Viewer } = await import('./viewer.js');
+      LIVE.viewer = new Viewer($('liveViewer'), cfg.bed);
+      LIVE.viewer.showLive(d);
+    } catch (e) { $('liveWrap').hidden = true; LIVE.err = 'WebGL'; return; }
+  }
+  const pos = job?.progress?.filepos || 0;
+  const nv = gcodePrev.vertsAt(d, pos);
+  if (LIVE.viewer) LIVE.viewer.setDrawCount(nv);
+  let k = 0;
+  while (k < d.layerEnd.length - 1 && d.layerEnd[k] < nv) k++;
+  const pct = d.pos.length ? (nv * 3 / d.pos.length) * 100 : 0;
+  $('liveInfo').textContent = `🧱 Couche ${k + 1} / ${d.layerEnd.length} · ${d.layerZ[k].toFixed(2)} mm · ${pct.toFixed(0)} % du dépôt (position réelle de la buse dans le fichier)`;
+}
+
 async function refreshPrinter(force) {
   if (curTab === 'printer') refreshPlug();
   const op = octo();
@@ -2095,7 +2266,8 @@ async function refreshPrinter(force) {
       $('prBar').style.width = pct.toFixed(1) + '%';
       $('prPct').textContent = pct.toFixed(1) + ' %';
       $('prLeft').textContent = job?.progress?.printTimeLeft ? 'reste ' + fmtDur(job.progress.printTimeLeft) : '';
-    }
+      updateLive(op, job).catch(() => {});
+    } else if (LIVE.path) stopLive();
     $('prConnect').hidden = !!printer;
     $('prPause').textContent = flags.paused ? '▶️ Reprendre' : '⏸️ Pause';
     $('prPause').disabled = !active;

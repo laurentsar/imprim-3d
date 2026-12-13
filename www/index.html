@@ -83,6 +83,14 @@
       </label>
       <button type="button" id="linkBtn" class="file-btn">🔗 Importer un lien</button>
       <button type="button" id="lithoBtn" class="file-btn">🖼️ Lithophane</button>
+      <button type="button" id="libMultiBtn" class="file-btn">🧩 Plusieurs pièces</button>
+    </div>
+    <div id="libSelBar" class="pending-bar" hidden>
+      <div><b id="libSelN"></b><span class="small">Elles seront tranchées ensemble sur un seul plateau, placées au mieux.</span></div>
+      <div class="btns tight">
+        <button type="button" id="libSelGo" class="primary">✂️ Trancher ensemble</button>
+        <button type="button" id="libSelCancel">Annuler</button>
+      </div>
     </div>
     <div id="libFilter" class="filter-bar" hidden><span id="libFilterName"></span><button type="button" id="libFilterOff" class="ghost">✕ Tout afficher</button></div>
     <div id="libList" class="list"></div>
@@ -127,6 +135,8 @@
         <div class="job-name" id="prJobName"></div>
         <div class="bar"><i id="prBar"></i></div>
         <div class="row between small"><span id="prPct"></span><span id="prLeft"></span></div>
+        <div id="liveWrap" class="viewer-wrap live-wrap" hidden><div id="liveViewer" class="viewer"></div></div>
+        <p id="liveInfo" class="small muted" hidden></p>
       </div>
       <div class="btns">
         <button id="prConnect">🔌 Connecter</button>
@@ -420,7 +430,7 @@
   <script src="vendor/jszip.min.js"></script>
   <script>
     window.UPDATE_REPO = 'laurentsar/imprim-3d';
-    window.APP_VERSION = '1.38';
+    window.APP_VERSION = '1.39';
   </script>
   <script type="module" src="app.js"></script>
   <script src="update-check.js"></script>

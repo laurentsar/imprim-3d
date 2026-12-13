@@ -65,6 +65,19 @@ export class OctoPrint {
   command(cmds) { return this.json('/api/printer/command', 'POST', { commands: cmds }); }
   connect() { return this.json('/api/connection', 'POST', { command: 'connect', autoconnect: true }); }
   jobCmd(command, action) { return this.json('/api/job', 'POST', action ? { command, action } : { command }); }
+  // G-code d'un fichier (texte), pour la vue d'avancement réel.
+  async download(path) {
+    const ms = 120000;
+    let timer;
+    try {
+      const r = await Promise.race([
+        fetch(this.url + '/downloads/files/local/' + encodeURI(path), { headers: { 'X-Api-Key': this.key } }),
+        new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('délai')), ms); }),
+      ]);
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return await r.text();
+    } finally { clearTimeout(timer); }
+  }
   files(recursive = false) { return this.req('/api/files/local?recursive=' + recursive); }
   printFile(path) { return this.json('/api/files/local/' + encodeURI(path), 'POST', { command: 'select', print: true }); }
   deleteFile(path) { return this.req('/api/files/local/' + encodeURI(path), { method: 'DELETE' }); }

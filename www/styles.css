@@ -314,3 +314,10 @@ button.ghost { background: transparent; }
 
 #rSend.busy, #rPrint.busy { opacity: .6; }
 .op-search { width: 100%; margin: 0 0 8px; }
+#libList.selecting .item { position: relative; cursor: pointer; }
+#libList.selecting .item .acts { display: none; }
+.libchk { display: flex; align-items: center; justify-content: center; flex: none; width: 26px; height: 26px; border-radius: 50%; border: 2px solid var(--acc2, #3b82f6); font-weight: 700; color: #fff; }
+#libList .item.sel { box-shadow: 0 0 0 2px var(--acc2, #3b82f6); }
+#libList .item.sel .libchk { background: var(--acc2, #3b82f6); }
+#libMultiBtn.on { background: var(--acc2, #3b82f6); color: #fff; }
+.live-wrap { margin-top: 10px; }

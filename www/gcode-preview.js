@@ -17,6 +17,10 @@ export function parseGcode(text, bed = 220) {
     const c = new Float32Array(col.length * 2); c.set(col); col = c;
   };
   const layerEnd = [];   // nombre de sommets à la fin de chaque couche
+  // Octet de fin de ligne de chaque trait : relie la position d'OctoPrint dans le
+  // fichier (progress.filepos) au dernier trait réellement imprimé.
+  let segByte = new Uint32Array(1 << 17), ns = 0, bytes = 0;
+  const nonAscii = /[^\x00-\x7f]/, enc = new TextEncoder();
   const layerZ = [];
   let x = 0, y = 0, z = 0, zE = 0, e = 0, absXYZ = true, absE = true, color = [1, 1, 1], layer = -1;
   let i = 0;
@@ -24,6 +28,7 @@ export function parseGcode(text, bed = 220) {
   while (i < L) {
     let j = text.indexOf('\n', i); if (j < 0) j = L;
     const line = text.slice(i, j); i = j + 1;
+    bytes += (nonAscii.test(line) ? enc.encode(line).length : line.length) + 1;
     const c0 = line.charCodeAt(0);
     if (c0 === 59) {   // ;
       if (line.startsWith(';LAYER:')) {
@@ -58,9 +63,19 @@ export function parseGcode(text, bed = 220) {
       pos[n + 3] = nx - off; pos[n + 4] = ny - off; pos[n + 5] = nz;
       col[n] = col[n + 3] = color[0]; col[n + 1] = col[n + 4] = color[1]; col[n + 2] = col[n + 5] = color[2];
       n += 6; zE = nz;
+      if (ns >= segByte.length) { const b = new Uint32Array(segByte.length * 2); b.set(segByte); segByte = b; }
+      segByte[ns++] = bytes;
     }
     x = nx; y = ny; z = nz;
   }
   if (layer >= 0) { layerEnd.push(n / 3); layerZ.push(zE); }
-  return { pos: pos.slice(0, n), col: col.slice(0, n), layerEnd, layerZ };
+  return { pos: pos.slice(0, n), col: col.slice(0, n), layerEnd, layerZ, segByte: segByte.slice(0, ns) };
+}
+
+// Nombre de sommets imprimés quand OctoPrint a lu `filepos` octets du fichier.
+export function vertsAt(d, filepos) {
+  const a = d.segByte;
+  let lo = 0, hi = a.length;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (a[m] <= filepos) lo = m + 1; else hi = m; }
+  return lo * 2;
 }
