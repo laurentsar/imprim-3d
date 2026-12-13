@@ -313,3 +313,4 @@ button.ghost { background: transparent; }
 .add-piece { width: 100%; margin: 0 0 10px; }
 
 #rSend.busy, #rPrint.busy { opacity: .6; }
+.op-search { width: 100%; margin: 0 0 8px; }

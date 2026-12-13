@@ -65,7 +65,7 @@ export class OctoPrint {
   command(cmds) { return this.json('/api/printer/command', 'POST', { commands: cmds }); }
   connect() { return this.json('/api/connection', 'POST', { command: 'connect', autoconnect: true }); }
   jobCmd(command, action) { return this.json('/api/job', 'POST', action ? { command, action } : { command }); }
-  files() { return this.req('/api/files/local?recursive=false'); }
+  files(recursive = false) { return this.req('/api/files/local?recursive=' + recursive); }
   printFile(path) { return this.json('/api/files/local/' + encodeURI(path), 'POST', { command: 'select', print: true }); }
   deleteFile(path) { return this.req('/api/files/local/' + encodeURI(path), { method: 'DELETE' }); }
   preheat(tool, bed) {

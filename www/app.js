@@ -2102,7 +2102,7 @@ async function refreshPrinter(force) {
     $('prCancel').disabled = !active;
     setChip(active ? 'busy' : printer ? 'ok' : 'bad', active ? `${(job?.progress?.completion || 0).toFixed(0)} %` : printer ? 'Prête' : 'Déconnectée');
     if (curTab === 'printer') {
-      const files = await op.files().catch(() => null);
+      const files = await op.files(true).catch(() => null);
       renderOpFiles(files);
     }
   } catch (e) {
@@ -2196,16 +2196,29 @@ function setChip(cls, txt) {
   c.querySelector('.dot').className = 'dot ' + cls;
   c.querySelector('span').textContent = txt;
 }
+// Fichiers OctoPrint : les impressions réussies sont rangées par Home Assistant
+// dans le dossier « imprimes/ » → masquées de la liste, retrouvées par la recherche.
+let opFilesAll = null;
+const flatFiles = list => (list || []).flatMap(f => (f.type === 'folder' ? flatFiles(f.children) : [f]));
 function renderOpFiles(r) {
-  const files = ((r && r.files) || []).filter(f => f.type === 'machinecode').sort((a, b) => (b.date || 0) - (a.date || 0)).slice(0, 30);
-  $('opFiles').innerHTML = files.length ? files.map(f => `
+  if (r) opFilesAll = flatFiles(r.files).filter(f => f.type === 'machinecode');
+  const q = ($('opSearch').value || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const all = opFilesAll || [];
+  const files = all.filter(f => q
+    ? (f.display || f.name || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').includes(q)
+    : !f.path.includes('/'))
+    .sort((a, b) => (b.date || 0) - (a.date || 0)).slice(0, q ? 60 : 30);
+  const archived = all.filter(f => f.path.startsWith('imprimes/')).length;
+  $('opFiles').innerHTML = (files.length ? files.map(f => `
     <div class="item" data-path="${esc(f.path)}">
       <div class="ph">📄</div>
       <div class="body"><div class="name">${esc(f.display || f.name)}</div>
-        <div class="meta">${f.gcodeAnalysis?.estimatedPrintTime ? fmtDur(f.gcodeAnalysis.estimatedPrintTime) + ' · ' : ''}${f.date ? new Date(f.date * 1000).toLocaleDateString('fr-FR') : ''}</div></div>
+        <div class="meta">${f.path.startsWith('imprimes/') ? '✅ imprimé · ' : ''}${f.gcodeAnalysis?.estimatedPrintTime ? fmtDur(f.gcodeAnalysis.estimatedPrintTime) + ' · ' : ''}${f.date ? new Date(f.date * 1000).toLocaleDateString('fr-FR') : ''}</div></div>
       <div class="acts"><button data-act="print">▶️</button><button data-act="del">🗑️</button></div>
-    </div>`).join('') : '<p class="muted small">Aucun fichier.</p>';
+    </div>`).join('') : `<p class="muted small">${q ? 'Aucun fichier trouvé.' : 'Aucun fichier en attente.'}</p>`)
+    + (!q && archived ? `<p class="muted small">✅ ${archived} impression${archived > 1 ? 's' : ''} réussie${archived > 1 ? 's' : ''} rangée${archived > 1 ? 's' : ''} : utilise la recherche pour les retrouver.</p>` : '');
 }
+$('opSearch').addEventListener('input', () => renderOpFiles(null));
 $('opFiles').addEventListener('click', async e => {
   const b = e.target.closest('button');
   if (!b) return;
