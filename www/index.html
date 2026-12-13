@@ -39,6 +39,14 @@
       <button type="button" id="pendingDrop" title="Oublier">✕</button>
     </div>
   </div>
+  <!-- Plateau à plusieurs pièces : pièces gardées en attendant d'ouvrir la suivante -->
+  <div id="carryBar" class="pending-bar" hidden>
+    <div><b id="carryName"></b><span class="small">Ouvre la pièce à ajouter (📂 Mes fichiers, ou un modèle) : elle rejoindra le même plateau.</span></div>
+    <div class="btns tight">
+      <button type="button" id="carryBack" class="primary">↩️ Revenir au plateau</button>
+      <button type="button" id="carryDrop" title="Abandonner ce plateau">✕</button>
+    </div>
+  </div>
   <section id="tab-models" class="tab-panel active">
     <div class="seg" id="srcSeg">
       <button data-src="all" class="on">🌐 Tous</button>
@@ -281,6 +289,8 @@
         <button type="button" class="linkish small" id="aCopyMax" title="Remplir le plateau">max</button>
       </div>
       <label class="chk small copy-rot"><input type="checkbox" id="aCopyRot" checked /> 🔄 Tourner pour loger plus de copies (angle + placement mixte)</label>
+      <div id="aOthers" class="others" hidden></div>
+      <button type="button" id="aAddPiece" class="ghost add-piece">➕ Ajouter une autre pièce sur le plateau</button>
       <label class="fld" id="aObjWrap" hidden>Objet<select id="aObj"></select></label>
       <details class="fold">
         <summary>🔄 Rotation <span class="fold-v" id="aRotSum">0°</span></summary>
@@ -409,7 +419,7 @@
   <script src="vendor/jszip.min.js"></script>
   <script>
     window.UPDATE_REPO = 'laurentsar/imprim-3d';
-    window.APP_VERSION = '1.36';
+    window.APP_VERSION = '1.37';
   </script>
   <script type="module" src="app.js"></script>
   <script src="update-check.js"></script>

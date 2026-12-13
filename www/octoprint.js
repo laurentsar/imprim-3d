@@ -15,13 +15,27 @@ export class OctoPrint {
     const headers = { ...(opts.headers || {}) };
     if (this.key) headers['X-Api-Key'] = this.key;
     let r;
+    // Délai max sur TOUTE requête (12 s en lecture, 30 s en commande, 3 min pour un
+    // envoi de fichier). Dans l'APK, fetch passe par CapacitorHttp, qui ignore
+    // AbortSignal : d'où la course avec un minuteur. Sans ça, un envoi dont la
+    // réponse se perd laissait l'appli bloquée, boutons grisés (vu 13/12/2026).
+    const get = !opts.method || opts.method === 'GET';
+    const ms = opts.timeout || (get ? 12000 : 30000);
+    let timer;
     try {
-      // GET sans délai propre : 12 s max (hors Wi-Fi maison, fetch vers 192.168.x peut pendre des minutes)
-      const signal = opts.signal || ((!opts.method || opts.method === 'GET') && AbortSignal.timeout ? AbortSignal.timeout(12000) : undefined);
-      r = await fetch(this.url + path, { ...opts, headers, signal });
+      const signal = opts.signal || (AbortSignal.timeout ? AbortSignal.timeout(ms) : undefined);
+      const { timeout, ...fo } = opts;
+      r = await Promise.race([
+        fetch(this.url + path, { ...fo, headers, signal }),
+        new Promise((_, rej) => { timer = setTimeout(() => rej(Object.assign(new Error('délai'), { timedOut: true })), ms + 500); }),
+      ]);
     } catch (e) {
-      throw new Error('OctoPrint injoignable (' + this.url + ') : téléphone sur le Wi-Fi de la maison ?');
-    }
+      const err = new Error(e && (e.timedOut || e.name === 'TimeoutError')
+        ? `OctoPrint ne répond pas (pas de réponse en ${Math.round(ms / 1000)} s)`
+        : 'OctoPrint injoignable (' + this.url + ') : téléphone sur le Wi-Fi de la maison ?');
+      err.timedOut = !!(e && (e.timedOut || e.name === 'TimeoutError'));
+      throw err;
+    } finally { clearTimeout(timer); }
     if (r.status === 204) return null;
     const txt = await r.text();
     let j = null;
@@ -67,7 +81,16 @@ export class OctoPrint {
     fd.append('file', new File([gcode], name, { type: 'text/x-gcode' }));
     fd.append('select', print ? 'true' : 'false');
     fd.append('print', print ? 'true' : 'false');
-    return this.req('/api/files/local', { method: 'POST', body: fd });
+    try {
+      return await this.req('/api/files/local', { method: 'POST', body: fd, timeout: 180000 });
+    } catch (e) {
+      // Réponse perdue mais fichier peut-être bien arrivé : on vérifie.
+      if (!e.timedOut) throw e;
+      const l = await this.files().catch(() => null);
+      const f = l && (l.files || []).find(x => x.name === name);
+      if (f && Date.now() / 1000 - (f.date || 0) < 600) return { done: true, recovered: true };
+      throw e;
+    }
   }
 
   // ---- obtention d'une clé sans la recopier : plugin « Application Keys » ----

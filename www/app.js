@@ -1117,8 +1117,14 @@ $('lMake').addEventListener('click', async () => {
 // ---------------- atelier : aperçu + tranchage ----------------
 const A = { name: '', objects: [], sel: -1, rot: [0, 0, 0], scale: [100, 100, 100], tris: null, viewer: null, gcode: null, meta: null };
 
-async function openAtelier(name, data, model = '', { litho = false, replace = false } = {}) {
+// Plateau à plusieurs pièces : « ➕ Ajouter une autre pièce » range la pièce
+// en cours (orientation, échelle, copies figées) dans plateCarry, puis la
+// prochaine pièce ouverte dans l'atelier les reprend dans A.others.
+let plateCarry = null;
+async function openAtelier(name, data, model = '', { litho = false, replace = false, restore = null } = {}) {
   openSheet('atelier', replace);
+  A.others = plateCarry || []; plateCarry = null; showCarry();
+  A.data = data; A.litho = litho;
   $('aTitle').textContent = name;
   $('aResult').hidden = true;
   $('aProg').hidden = true;
@@ -1152,6 +1158,7 @@ async function openAtelier(name, data, model = '', { litho = false, replace = fa
     // fichier tient mieux au plateau. Lithophane : orientation voulue (debout).
     A.rot = litho ? [0, 0, 0] : initialRotation(currentRaw());
     if (litho) applyLithoPreset();
+    if (restore) { A.rot = [...restore.rot]; A.scale = [...restore.scale]; A.copies = restore.copies || 1; A.sel = restore.sel ?? A.sel; $('aObj').value = String(A.sel); }
     updateMesh();
   } catch (e) {
     $('aSize').textContent = '⚠️ ' + e.message;
@@ -1167,7 +1174,7 @@ function applyLithoPreset() {
 function atelierClose() {
   if (A.savedSlice) { cfg.slice = A.savedSlice; A.savedSlice = null; saveCfg(); loadSliceForm(); }
   if (A.viewer) { A.viewer.dispose(); A.viewer = null; }
-  A.objects = []; A.tris = null; A.plate = null; A.gcode = null;
+  A.objects = []; A.tris = null; A.plate = null; A.gcode = null; A.others = []; A.data = null;
 }
 const currentRaw = () => A.sel < 0 ? concat(A.objects.map(o => o.tris)) : A.objects[A.sel].tris;
 
@@ -1285,6 +1292,93 @@ $('aCopyMinus').addEventListener('click', () => setCopies((A.copies || 1) - 1));
 $('aCopyPlus').addEventListener('click', () => setCopies((A.copies || 1) + 1));
 $('aCopyMax').addEventListener('click', () => { const m = A.maxCopiesAny || A.maxCopies; if (m > 1) setCopies(m); });
 
+// ---- plateau à plusieurs pièces ----
+const plateCount = () => (A.copies || 1) + (A.others || []).reduce((t, o) => t + o.count, 0);
+// Rangement en étagères : pièces triées par profondeur, posées en rangées de
+// gauche à droite (5 mm d'écart). Essaie pièces telles quelles, toutes « en
+// largeur » puis toutes « en profondeur » (tournées de 90°). null si ça déborde.
+function shelfPack(rects, strict = true) {
+  const W = cfg.bed - 4, g = COPY_GAP;
+  const tries = [r => false, r => r.h > r.w, r => r.w > r.h];
+  let best = null;
+  for (const turn of tries) {
+    const rs = rects.map(r => (turn(r) ? { ...r, w: r.h, h: r.w, r90: true } : { ...r, r90: false }))
+      .sort((a, b) => b.h - a.h || b.w - a.w);
+    let x = 0, y = 0, rowH = 0, ok = true;
+    const out = [];
+    for (const r of rs) {
+      if (x > 0 && x + r.w > W) { y += rowH + g; x = 0; rowH = 0; }
+      if (r.w > W) ok = false;
+      out.push({ ...r, x, y });
+      x += r.w + g; rowH = Math.max(rowH, r.h);
+    }
+    const depth = y + rowH;
+    if (y + rowH > W) ok = false;
+    if (ok) return out;
+    if (!strict && (!best || depth < best.depth)) best = { out, depth };
+  }
+  return strict ? null : best.out;
+}
+const footprint = tris => { const b = bounds(tris); return { w: b.size[0], h: b.size[1] }; };
+function placeParts(placed) {
+  const parts = placed.map(({ tris, x, y, r90 }) => {
+    const o = new Float32Array(tris.length);
+    for (let k = 0; k < tris.length; k += 3) {
+      o[k] = r90 ? -tris[k + 1] : tris[k]; o[k + 1] = r90 ? tris[k] : tris[k + 1]; o[k + 2] = tris[k + 2];
+    }
+    const b = bounds(o), dx = x - b.min[0], dy = y - b.min[1];
+    for (let k = 0; k < o.length; k += 3) { o[k] += dx; o[k + 1] += dy; }
+    return o;
+  });
+  const all = concat(parts), bb = bounds(all);
+  const cx = (bb.min[0] + bb.max[0]) / 2, cy = (bb.min[1] + bb.max[1]) / 2;
+  for (let k = 0; k < all.length; k += 3) { all[k] -= cx; all[k + 1] -= cy; }
+  return all;
+}
+// Pièce en cours (A.copies exemplaires) + pièces ajoutées, sur un même plateau.
+function layoutMulti() {
+  const cur = { tris: A.tris, ...footprint(A.tris) };
+  const others = [];
+  for (const o of A.others) { const fp = footprint(o.tris); for (let i = 0; i < o.count; i++) others.push({ tris: o.tris, ...fp }); }
+  const rectsFor = n => [...Array(n).fill(cur), ...others];
+  let n = Math.max(1, A.copies || 1), placed = shelfPack(rectsFor(n));
+  while (!placed && n > 1) placed = shelfPack(rectsFor(--n));
+  if (!placed) return { tris: placeParts(shelfPack(rectsFor(1), false)), n: 1, max: 1, fail: true };
+  let max = n;
+  while (max < 60 && shelfPack(rectsFor(max + 1))) max++;
+  return { tris: placeParts(placed), n, max };
+}
+function showOthers() {
+  const el = $('aOthers'), list = A.others || [];
+  el.hidden = !list.length;
+  if (!list.length) return;
+  el.innerHTML = '<b>🧩 Aussi sur ce plateau</b>' + (A.plateFail ? ' <span class="bad">— ne tient pas !</span>' : '') +
+    list.map((o, i) => `<div class="oth"><span>${esc(o.name)}${o.count > 1 ? ' ×' + o.count : ''}</span><button type="button" class="linkish" data-oth="${i}" title="Retirer du plateau">✕</button></div>`).join('');
+  el.querySelectorAll('[data-oth]').forEach(b => b.onclick = () => { A.others.splice(+b.dataset.oth, 1); updateMesh(); });
+}
+function showCarry() {
+  const c = plateCarry || [];
+  $('carryBar').hidden = !c.length;
+  if (c.length) $('carryName').textContent = `🧩 Plateau en cours : ${c.reduce((t, o) => t + o.count, 0)} pièce(s) — ${c.map(o => o.name).join(', ')}`;
+}
+$('aAddPiece').addEventListener('click', () => {
+  if (!A.tris || !A.data) return;
+  if (A.plateFail) { toast('🧩 Le plateau est déjà plein : retire une pièce ou réduis la taille', 3500); return; }
+  plateCarry = [...(A.others || []), { name: A.name, tris: A.tris, count: A.copies || 1, data: A.data, model: A.model, litho: A.litho, rot: [...A.rot], scale: [...A.scale], sel: A.sel }];
+  closeSheet('atelier');
+  showCarry();
+  showTab('library');
+  toast('➕ Choisis la pièce à ajouter sur le plateau', 3500);
+});
+// ↩️ : rouvre la dernière pièce gardée, telle qu'elle était, avec les autres.
+$('carryBack').addEventListener('click', async () => {
+  if (!plateCarry || !plateCarry.length) return showCarry();
+  const last = plateCarry.pop();
+  await historySettled();
+  openAtelier(last.name, last.data, last.model || '', { litho: last.litho, restore: last });
+});
+$('carryDrop').addEventListener('click', () => { if (confirm('Abandonner le plateau en cours ?')) { plateCarry = null; showCarry(); } });
+
 // La pièce est toujours posée (Z = 0) et centrée par prepare() ; si elle dépasse
 // le volume d'impression (chargement, rotation, échelle, cotes), elle est
 // réduite d'office pour tenir sur le plateau, proportions gardées.
@@ -1315,7 +1409,7 @@ function updateMesh() {
   $('aSlice').disabled = big;
   // Plusieurs copies + rotation auto : tourner la pièce si un autre angle en loge davantage.
   let maxAny = null;
-  if ((A.copies || 1) > 1 && cfg.copyAutoRot !== false && !A._rotating) {
+  if ((A.copies || 1) > 1 && cfg.copyAutoRot !== false && !A._rotating && !(A.others && A.others.length)) {
     const best = bestCopyAngle(A.tris, A.copies);
     maxAny = best.max;
     const [bx, by] = bounds(A.tris).size, curMax = copiesAt(bx, by);
@@ -1328,20 +1422,26 @@ function updateMesh() {
       return;
     }
   }
-  const L = layoutCopies(A.tris, A.copies || 1);
-  if (L.n < (A.copies || 1)) toast(`🧩 ${L.n} copie${L.n > 1 ? 's' : ''} au plus sur le plateau à cette taille`, 3500);
+  const multi = A.others && A.others.length;
+  const L = multi ? layoutMulti() : layoutCopies(A.tris, A.copies || 1);
+  if (L.fail) toast('🧩 Les pièces ne tiennent pas toutes sur le plateau : retire une pièce ou réduis la taille', 4500);
+  else if (L.n < (A.copies || 1)) toast(`🧩 ${L.n} copie${L.n > 1 ? 's' : ''} au plus sur le plateau à cette taille`, 3500);
   A.copies = L.n; A.maxCopies = L.max; A.plate = L.tris;
   if (L.mixed && !A._mixedShown) { A._mixedShown = true; toast('🧩 Placement mixte : une partie des copies tournée de 90°', 3000); }
   if (!L.mixed) A._mixedShown = false;
   // « max » vise ce que permet la meilleure orientation (rotation auto)
-  A.maxCopiesAny = cfg.copyAutoRot !== false ? Math.max(L.max, maxAny ?? (A.tris ? bestCopyAngle(A.tris, 1e6).max : 1)) : L.max;
+  A.maxCopiesAny = multi || cfg.copyAutoRot === false ? L.max : Math.max(L.max, maxAny ?? (A.tris ? bestCopyAngle(A.tris, 1e6).max : 1));
   if (A.copies > 1) $('aSize').textContent += ` · 🧩 ×${A.copies}`;
+  if (multi) $('aSize').textContent += ` · plateau de ${plateCount()} pièces`;
+  A.plateFail = !!L.fail;
+  if (L.fail) $('aSlice').disabled = true;
+  showOthers();
   showCopies();
   A.ana = analyze(A.tris);   // une pièce : surplombs, appui, hauteur
   hideLayers();
   if (A.viewer) {
     A.viewer.overhang = cfg.overhang !== false;
-    A.viewer.show(A.plate, big);
+    A.viewer.show(A.plate, big || !!L.fail);
   }
   showOverhang();
   $('aCmp').hidden = true;
@@ -1648,6 +1748,7 @@ function hideLayers() {
 
 async function slice() {
   if (!A.tris) return;
+  if (A.plateFail) { toast('🧩 Les pièces ne tiennent pas toutes sur le plateau', 3500); return; }
   const opts = readSliceForm();
   $('aSlice').disabled = true;
   $('aProg').hidden = false;
@@ -1689,7 +1790,8 @@ function gcodeName() {
   const base = (A.name || 'modele').replace(/\.(stl|3mf)$/i, '').normalize('NFD').replace(/[̀-ͯ]/g, '')
     .replace(/[^\w.-]+/g, '_').replace(/_+/g, '_').slice(0, 50);
   const o = A.meta.opts;
-  return `${base}${A.copies > 1 ? '_x' + A.copies : ''}_${o.material}_${A.meta.layerHeight}mm_${o.infill}pc.gcode`;
+  const multi = A.others && A.others.length;
+  return `${base}${multi ? '_plateau' + plateCount() : A.copies > 1 ? '_x' + A.copies : ''}_${o.material}_${A.meta.layerHeight}mm_${o.infill}pc.gcode`;
 }
 // ---- nivellement du plateau (BLTouch, maillage bilinéaire 5×5) ----
 // Recommandations Marlin (G29 bilinéaire / M420) : maillage enregistré en EEPROM
@@ -1751,7 +1853,35 @@ async function octoDownWhy() {
   if (isFinite(ph.level) && ph.level <= 5 && !ph.charging) return base + ' : batterie du téléphone OctoPrint presque vide' + bat + '. Mets-le en charge, ouvre Octo4a, puis ▶️ Relancer';
   return base + ' alors que son téléphone est allumé' + bat + ' : l\'appli Octo4a (serveur OctoPrint) est sans doute arrêtée, ou le téléphone a changé d\'adresse IP. Ouvre Octo4a sur ce téléphone puis ▶️ Relancer';
 }
-async function readyPrinter(op, step) {
+// 📶 Wi-Fi du téléphone (APK) : OctoPrint est sur le réseau local. Pas en Wi-Fi
+// (et pas de VPN WireGuard) → proposer de l'activer (panneau Wi-Fi d'Android),
+// attendre la connexion puis continuer. « Annuler » = on tente quand même.
+const wifiPlug = () => { const C = window.Capacitor; return C && C.isNativePlatform && C.isNativePlatform() && C.Plugins && C.Plugins.WifiPlugin; };
+async function ensureWifi(step) {
+  const W = wifiPlug();
+  if (!W) return;
+  let s;
+  try { s = await W.status(); } catch (e) { return; }
+  if (s.wifi || s.vpn) return;
+  if (!confirm('📶 Ton téléphone n\'est pas connecté au Wi-Fi' + (s.enabled ? '' : ' (Wi-Fi désactivé)') +
+    '.\nOctoPrint n\'est joignable que sur le Wi-Fi de la maison (ou via le VPN WireGuard).\n\nActiver le Wi-Fi maintenant ?')) return;
+  try { await W.openPanel(); } catch (e) { toast('⚠️ ' + e.message, 4000); return; }
+  const t0 = Date.now();
+  while (Date.now() - t0 < 90000) {
+    await sleep(1500);
+    try { s = await W.status(); } catch (e) { return; }
+    if (s.wifi || s.vpn) {
+      step('📶 Wi-Fi connecté, reprise…');
+      await sleep(2500);   // adresse IP / routes du Wi-Fi qui se mettent en place
+      return;
+    }
+    step(`📶 En attente du Wi-Fi… ${Math.round((Date.now() - t0) / 1000)} s (active-le dans le panneau)`);
+  }
+  step('📶 Toujours pas de Wi-Fi : on essaie quand même…');
+}
+// sendOnly (📤 Envoyer) : même préparation qu'Imprimer (prise, connexion), mais une
+// impression en cours n'est pas une erreur (le fichier est seulement déposé).
+async function readyPrinter(op, step, { sendOnly = false } = {}) {
   // 0) OctoPrint joignable ? (téléphone hors Wi-Fi maison = échec immédiat, pas 2 min d'attente)
   step('🔎 Contact avec OctoPrint…');
   let st;
@@ -1766,7 +1896,7 @@ async function readyPrinter(op, step) {
     }
   }
   let f = prFlags(st);
-  if (f && (f.printing || f.paused)) throw new Error('une impression est déjà en cours');
+  if (f && (f.printing || f.paused)) { if (sendOnly) return; throw new Error('une impression est déjà en cours'); }
   // 1) prise de l'imprimante — vérifiée MÊME si OctoPrint dit « Operational » :
   // le câble USB du téléphone alimente la carte, l'imprimante semble prête
   // alors que le secteur (chauffe, moteurs) est coupé.
@@ -1800,7 +1930,7 @@ async function readyPrinter(op, step) {
     let s2;
     try { s2 = await op.state(); } catch (e) { throw new Error('OctoPrint ne répond plus (Wi-Fi ?)'); }
     f = prFlags(s2);
-    if (f && (f.printing || f.paused)) throw new Error('une impression est déjà en cours');
+    if (f && (f.printing || f.paused)) { if (sendOnly) return; throw new Error('une impression est déjà en cours'); }
     if (f && f.operational) return;
     if (Date.now() - lastTry > 20000) { lastTry = Date.now(); await op.connect().catch(() => {}); }
     step(`🔌 Connexion d'OctoPrint à l'imprimante… ${Math.round((Date.now() - t0) / 1000)} s`);
@@ -1865,7 +1995,7 @@ async function send(print, msg = $('rMsg')) {
   if (!A.gcode) { toast('⚠️ Aucun G-code à envoyer : retranche le modèle'); return; }
   // Lancement déjà en cours : on le dit (avant : appui ignoré sans rien afficher).
   // Au-delà de 3 min, il est considéré comme bloqué et on repart.
-  if (printBusy && Date.now() - printBusy < 180000) { toast('⏳ Lancement déjà en cours… (voir le message sous les boutons)'); return; }
+  if (printBusy && Date.now() - printBusy < 300000) { toast('⏳ Envoi déjà en cours… (voir le message sous les boutons)'); return; }
   const op = octo();
   if (!op.ok) { toast('Règle OctoPrint dans ⚙️ Réglages'); return; }
   const why = levelDue();
@@ -1873,7 +2003,9 @@ async function send(print, msg = $('rMsg')) {
     + '\n\nL\'appli allume l\'imprimante si besoin, la connecte à OctoPrint, envoie le fichier et lance l\'impression.'
     + (why ? `\n\n🧭 Nivellement complet du plateau avant l'impression (${why}) : environ 2 min de plus.` : ''))) return;
   printBusy = Date.now();
-  ['rSend', 'rPrint'].forEach(id => { $(id).disabled = true; });
+  // Boutons laissés actifs : un appui pendant un lancement affiche « ⏳ Lancement
+  // déjà en cours » (un bouton grisé ne disait rien, vu 13/12/2026).
+  ['rSend', 'rPrint'].forEach(id => { $(id).classList.add('busy'); });
   try {
     // Imprimer touche à Home Assistant (prise) : empreinte à chaque lancement
     // quand le verrou est actif (déverrouille l'accès HA au passage).
@@ -1884,14 +2016,23 @@ async function send(print, msg = $('rMsg')) {
         await bio.verify('Lancer l\'impression 3D');
       } catch (e) { throw new Error('empreinte refusée (' + e.message + ')'); }
     }
-    if (print) await readyPrinter(op, t => { msg.textContent = t; });
-    msg.textContent = '⏳ Envoi à OctoPrint…';
+    const step = t => { msg.textContent = t; };
+    await ensureWifi(step);
+    // Envoyer aussi : imprimante allumée + connectée à OctoPrint, prête à lancer.
+    // Échec de préparation sur un simple envoi : on dépose quand même le fichier.
+    let prepErr = '';
+    if (print) await readyPrinter(op, step);
+    else {
+      try { await readyPrinter(op, step, { sendOnly: true }); } catch (e) { prepErr = e.message; }
+    }
+    msg.textContent = '⏳ Envoi du fichier à OctoPrint…';
     const name = gcodeName();
-    await op.upload(name, withLeveling(A.gcode, why), print);
+    try { await op.upload(name, withLeveling(A.gcode, why), print); }
+    catch (e) { throw prepErr ? new Error(prepErr) : e; }   // diagnostic détaillé (OctoPrint muet…)
     // Compteur : seulement pour une impression lancée (un fichier juste envoyé
     // garde le G29 s'il était dû, sans remettre le compteur à zéro).
     if (print) { cfg.mesh = why ? { at: Date.now(), prints: 1 } : { ...(cfg.mesh || {}), prints: ((cfg.mesh && cfg.mesh.prints) || 0) + 1 }; saveCfg(); showLevelInfo(); }
-    msg.textContent = print ? `▶️ Impression lancée : ${name} — chauffe puis impression (suivi dans 🖨️ Imprimante)` : `📤 Envoyé : ${name}`;
+    msg.textContent = print ? `▶️ Impression lancée : ${name} — chauffe puis impression (suivi dans 🖨️ Imprimante)` : (prepErr ? `📤 Envoyé : ${name} — ⚠️ imprimante non préparée : ${prepErr}` : `📤 Envoyé : ${name} — imprimante allumée et connectée à OctoPrint`);
     toast(print ? '▶️ Impression lancée' : '📤 Envoyé à OctoPrint');
     if (print) setTimeout(() => refreshPrinter(true), 3000);
     if (print) clearPending();
@@ -1901,7 +2042,7 @@ async function send(print, msg = $('rMsg')) {
     if (print) savePending(e.message);
   } finally {
     printBusy = 0;
-    ['rSend', 'rPrint'].forEach(id => { $(id).disabled = false; });
+    ['rSend', 'rPrint'].forEach(id => { $(id).classList.remove('busy'); $(id).disabled = false; });
   }
 }
 $('rSend').addEventListener('click', () => send(false));
