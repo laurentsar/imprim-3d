@@ -2311,10 +2311,11 @@ let camBusy = false, camFails = 0;
 // valable 5 min de plus). Le jeton HA, lui, vient du verrou empreinte : il ne sert
 // qu'à relire cet attribut, au plus toutes les 4 min ; sans lui (verrouillé),
 // l'image continue tant que le jeton caméra vaut, puis 👆 redemande l'empreinte.
-// Caméra tournée d'un quart de tour par Home Assistant (ffmpeg, 2026-12-13) ;
-// l'ancienne entité (image couchée) est remplacée d'office.
-const CAM_ENTITY = 'camera.imprimante_3d_tournee';
-if (cfg.camEntity === 'camera.imprimante_3d_locale') { cfg.camEntity = CAM_ENTITY; saveCfg(); }
+// Caméra du caisson (flux local). La version tournée par HA (ffmpeg) relançait
+// une connexion à chaque image et cassait l'affichage : retour à l'entité d'origine,
+// quart de tour fait ici en CSS (.cam-rot).
+const CAM_ENTITY = 'camera.imprimante_3d_locale';
+if (cfg.camEntity === 'camera.imprimante_3d_tournee') { cfg.camEntity = CAM_ENTITY; saveCfg(); }
 const camSrc = () => cfg.camSrc || (haUrl(cfg) ? 'ha' : 'url');
 let haCam = { url: '', at: 0 }, haCamBusy = false;
 async function haCamRefresh() {
