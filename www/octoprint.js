@@ -4,16 +4,22 @@
 // c'est ce que le pont natif de Capacitor sait convertir en multipart.
 
 export class OctoPrint {
-  constructor(url, key) {
+  // opts.bearer : jeton Home Assistant → accès par le relais HA (/api/octo_relay),
+  // la clé OctoPrint est ajoutée par HA et ne sort pas de la maison.
+  constructor(url, key, opts = {}) {
     this.url = String(url || '').replace(/\/+$/, '');
     this.key = key || '';
+    this.bearer = opts.bearer || '';
+    this.remote = !!opts.remote;
   }
-  get ok() { return !!(this.url && this.key); }
+  get ok() { return !!(this.url && (this.key || this.bearer)); }
+  authHeaders() {
+    return this.bearer ? { Authorization: 'Bearer ' + this.bearer } : this.key ? { 'X-Api-Key': this.key } : {};
+  }
 
   async req(path, opts = {}) {
     if (!this.url) throw new Error('Adresse OctoPrint non réglée (⚙️ Réglages).');
-    const headers = { ...(opts.headers || {}) };
-    if (this.key) headers['X-Api-Key'] = this.key;
+    const headers = { ...(opts.headers || {}), ...this.authHeaders() };
     let r;
     // Délai max sur TOUTE requête (12 s en lecture, 30 s en commande, 3 min pour un
     // envoi de fichier). Dans l'APK, fetch passe par CapacitorHttp, qui ignore
@@ -32,6 +38,7 @@ export class OctoPrint {
     } catch (e) {
       const err = new Error(e && (e.timedOut || e.name === 'TimeoutError')
         ? `OctoPrint ne répond pas (pas de réponse en ${Math.round(ms / 1000)} s)`
+        : this.remote ? 'Home Assistant injoignable via Nabu Casa (réseau mobile ?)'
         : 'OctoPrint injoignable (' + this.url + ') : téléphone sur le Wi-Fi de la maison ?');
       err.timedOut = !!(e && (e.timedOut || e.name === 'TimeoutError'));
       throw err;
@@ -42,7 +49,10 @@ export class OctoPrint {
     try { j = txt ? JSON.parse(txt) : null; } catch (e) { /* texte brut */ }
     if (!r.ok) {
       const msg = (j && (j.error || j.message)) || txt.slice(0, 160) || ('HTTP ' + r.status);
-      const e = new Error(r.status === 403 ? 'Clé API refusée par OctoPrint' : msg);
+      const e = new Error(this.remote && r.status === 401 ? 'jeton Home Assistant refusé (⚙️ Réglages › Prise)'
+        : this.remote && r.status === 404 && /octo_relay|Not Found/i.test(msg) ? 'relais OctoPrint absent de Home Assistant (octo_relay)'
+        : this.remote && r.status === 413 ? 'fichier trop gros pour passer par Home Assistant (16 Mo max)'
+        : r.status === 403 ? 'Clé API refusée par OctoPrint' : msg);
       e.status = r.status;
       throw e;
     }
@@ -71,7 +81,7 @@ export class OctoPrint {
     let timer;
     try {
       const r = await Promise.race([
-        fetch(this.url + '/downloads/files/local/' + encodeURI(path), { headers: { 'X-Api-Key': this.key } }),
+        fetch(this.url + '/downloads/files/local/' + encodeURI(path), { headers: this.authHeaders() }),
         new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('délai')), ms); }),
       ]);
       if (!r.ok) throw new Error('HTTP ' + r.status);

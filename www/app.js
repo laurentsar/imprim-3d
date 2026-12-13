@@ -15,7 +15,7 @@ const isNative = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
 // ---------------- réglages ----------------
 const CFG_KEY = 'imprim3d:cfg';
 const cfg = Object.assign({
-  octoUrl: 'http://192.168.1.91:5000', octoKey: '', cam: 'http://192.168.1.91:5001/snapshot', tvToken: '', bed: 220,
+  octoUrl: '', octoKey: '', cam: '', tvToken: '', bed: 220,   // adresses saisies dans ⚙️ (aucune IP dans le code)
   extruder: 'direct',   // direct drive par défaut (rétraction courte) ; Bowden dans ⚙️ Tranchage
   // Prise de l'imprimante : Home Assistant par défaut (« Aucune » dans ⚙️ pour masquer le bouton).
   plugType: 'ha', plugEntity: 'switch.prise_imprimante_3d',
@@ -29,7 +29,38 @@ if (cfg.plugType === 'tasmota' && !String(cfg.plugUrl || '').trim()) {
   try { localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); } catch (e) { /* rien */ }
 }
 const saveCfg = () => { try { localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); } catch (e) { /* stockage indisponible */ } };
-const octo = () => new OctoPrint(cfg.octoUrl, cfg.octoKey);
+// ---- accès hors de la maison : Home Assistant via Nabu Casa ----
+// HA local injoignable (sondé toutes les 60 s) + adresse Nabu Casa saisie dans ⚙️ →
+// OctoPrint passe par le relais HA /api/octo_relay (custom_components/octo_relay),
+// caméra et prise par l'adresse Nabu Casa. Toujours avec le jeton HA, verrouillé
+// par l'empreinte : pas d'accès à distance sans déverrouillage.
+const haExt = () => String(cfg.haExtUrl || '').trim().replace(/\/+$/, '');
+const NET = { remote: false, at: 0, busy: null };
+async function probeLocalHa() {
+  const u = haUrl(cfg);
+  if (!u) return false;
+  let timer;
+  try {
+    const r = await Promise.race([
+      fetch(u + '/manifest.json?_=' + Date.now()),
+      new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('délai')), 3500); }),
+    ]);
+    return r.status > 0 && r.status < 500;
+  } catch (e) { return false; } finally { clearTimeout(timer); }
+}
+async function netCheck(force) {
+  if (!haExt()) { NET.remote = false; return NET; }
+  if (!force && Date.now() - NET.at < 60000) return NET;
+  if (!NET.busy) NET.busy = probeLocalHa().then(ok => { NET.remote = !ok; NET.at = Date.now(); }).finally(() => { NET.busy = null; });
+  await NET.busy;
+  return NET;
+}
+const remoteOn = () => NET.remote && !!haExt();
+const haBase = () => (remoteOn() ? haExt() : haUrl(cfg));
+const haTok = () => (bioOn() ? bio.token() : plainHaToken());
+const octo = () => (remoteOn()
+  ? new OctoPrint(haExt() + '/api/octo_relay', '', { bearer: haTok() || '', remote: true })
+  : new OctoPrint(cfg.octoUrl, cfg.octoKey));
 
 function toast(msg, ms = 3200) {
   const t = $('toast');
@@ -1984,6 +2015,7 @@ async function ensureWifi(step) {
   let s;
   try { s = await W.status(); } catch (e) { return; }
   if (s.wifi || s.vpn) return;
+  if (haExt() && (await netCheck(true)).remote) return;   // accès via Nabu Casa
   if (!confirm('📶 Ton téléphone n\'est pas connecté au Wi-Fi' + (s.enabled ? '' : ' (Wi-Fi désactivé)') +
     '.\nOctoPrint n\'est joignable que sur le Wi-Fi de la maison (ou via le VPN WireGuard).\n\nActiver le Wi-Fi maintenant ?')) return;
   try { await W.openPanel(); } catch (e) { toast('⚠️ ' + e.message, 4000); return; }
@@ -2118,7 +2150,7 @@ async function send(print, msg = $('rMsg')) {
   // Au-delà de 3 min, il est considéré comme bloqué et on repart.
   if (printBusy && Date.now() - printBusy < 300000) { toast('⏳ Envoi déjà en cours… (voir le message sous les boutons)'); return; }
   const op = octo();
-  if (!op.ok) { toast('Règle OctoPrint dans ⚙️ Réglages'); return; }
+  if (!op.ok) { toast(op.remote ? '🔒 Déverrouille d\'abord avec ton empreinte (🔓 de la prise)' : 'Règle OctoPrint dans ⚙️ Réglages'); return; }
   const why = levelDue();
   if (print && !confirm(`Lancer l'impression de « ${A.name} » (${fmtDur(A.meta.time)}) ?\nPlateau propre et filament ${A.meta.opts.material} chargé ?`
     + '\n\nL\'appli allume l\'imprimante si besoin, la connecte à OctoPrint, envoie le fichier et lance l\'impression.'
@@ -2252,10 +2284,15 @@ async function updateLive(op, job) {
 }
 
 async function refreshPrinter(force) {
+  await netCheck();
   if (curTab === 'printer') refreshPlug();
   const op = octo();
+  $('prRemote').hidden = !op.remote;
+  $('prNotConf').textContent = op.remote
+    ? '🔒 Hors de la maison : déverrouille avec ton empreinte (bouton 🔓 Déverrouiller de la prise) pour accéder à l\'imprimante via Home Assistant.'
+    : 'OctoPrint n\'est pas configuré : ⚙️ Réglages → OctoPrint.';
   $('prNotConf').hidden = op.ok;
-  if (!op.ok) { setChip('bad', 'Non réglé'); return; }
+  if (!op.ok) { setChip('bad', op.remote ? '🔒' : 'Non réglé'); return; }
   if (prBusy && !force) return;
   prBusy = true;
   try {
@@ -2320,7 +2357,7 @@ const camSrc = () => cfg.camSrc || (haUrl(cfg) ? 'ha' : 'url');
 let haCam = { url: '', at: 0 }, haCamBusy = false;
 async function haCamRefresh() {
   const tok = bioOn() ? bio.token() : plainHaToken();
-  const url = haUrl(cfg);
+  const url = haBase();
   if (!url) throw new Error('adresse Home Assistant manquante (⚙️ Réglages › Prise)');
   if (!tok) return false;
   const ent = String(cfg.camEntity || CAM_ENTITY).trim();
@@ -2369,7 +2406,7 @@ function camSource() {
 const capHttp = () => { const C = window.Capacitor; return C && C.isNativePlatform && C.isNativePlatform() && C.Plugins && C.Plugins.CapacitorHttp; };
 async function camNativeShot() {
   const tok = bioOn() ? bio.token() : plainHaToken();
-  const url = haUrl(cfg);
+  const url = haBase();
   if (!url) throw new Error('adresse Home Assistant manquante (⚙️ Réglages › Prise)');
   if (!tok) { if (!$('camUnlock')) camAskUnlock(); return null; }
   const ent = String(cfg.camEntity || CAM_ENTITY).trim();
@@ -2480,7 +2517,7 @@ document.querySelectorAll('[data-heat]').forEach(b => b.addEventListener('click'
 // G29 complet, M500, puis plateau coupé.
 $('prLevel').addEventListener('click', async () => {
   const op = octo();
-  if (!op.ok) { toast('Règle OctoPrint dans ⚙️ Réglages'); return; }
+  if (!op.ok) { toast(op.remote ? '🔒 Déverrouille d\'abord avec ton empreinte (🔓 de la prise)' : 'Règle OctoPrint dans ⚙️ Réglages'); return; }
   const st = await op.state().catch(() => null);
   const f = st && st.printer && st.printer.state && st.printer.state.flags;
   if (!f || !f.operational) { toast('⚠️ Imprimante non connectée à OctoPrint'); return; }
@@ -2498,7 +2535,7 @@ $('prLevel').addEventListener('click', async () => {
 // jeton des réglages ou de la sauvegarde automatique.
 const bioOn = () => cfg.plugType === 'ha' && cfg.haBio !== false;
 const plainHaToken = () => cfg.haToken || haBackup().token || '';
-const plug = () => makePlug(cfg, octo, () => (bioOn() ? bio.token() : plainHaToken()));
+const plug = () => makePlug({ ...cfg, haUrl: haBase() }, octo, haTok);
 let plugOn = null, plugBusy = false;
 
 // Déverrouille l'accès à HA. APK : jeton lu dans le coffre (empreinte) ; au
@@ -2640,7 +2677,7 @@ function loadCfgForm() {
   { const L = levelCfg(); $('cfgLevelMode').value = L.mode; $('cfgLevelDays').value = L.days; $('cfgLevelPrints').value = L.prints; $('cfgLevelAuto').hidden = L.mode !== 'auto'; }
   showLevelInfo();
   $('cfgPlugType').value = cfg.plugType || ''; $('cfgPlugEntity').value = cfg.plugEntity || '';
-  $('cfgHaUrl').value = cfg.haUrl || ''; $('cfgHaToken').value = cfg.haToken || ''; $('cfgPlugUrl').value = cfg.plugUrl || '';
+  $('cfgHaUrl').value = cfg.haUrl || ''; $('cfgHaExtUrl').value = cfg.haExtUrl || ''; $('cfgHaToken').value = cfg.haToken || ''; $('cfgPlugUrl').value = cfg.plugUrl || '';
   $('cfgPlugOffScript').value = cfg.plugOffScript ?? 'script.imprimante_3d_eteindre';
   $('cfgHaBio').checked = cfg.haBio !== false;
   showPlugFields();
@@ -2658,7 +2695,7 @@ function showPlugFields() {
   $('cfgPlugTasmota').hidden = t !== 'tasmota';
   $('cfgPlugTest').hidden = !t;
 }
-[['cfgPlugType', 'plugType'], ['cfgPlugEntity', 'plugEntity'], ['cfgHaUrl', 'haUrl'], ['cfgPlugUrl', 'plugUrl'], ['cfgPlugOffScript', 'plugOffScript']].forEach(([id, k]) =>
+[['cfgPlugType', 'plugType'], ['cfgPlugEntity', 'plugEntity'], ['cfgHaUrl', 'haUrl'], ['cfgHaExtUrl', 'haExtUrl'], ['cfgPlugUrl', 'plugUrl'], ['cfgPlugOffScript', 'plugOffScript']].forEach(([id, k]) =>
   $(id).addEventListener('change', () => { cfg[k] = $(id).value.trim(); saveCfg(); showPlugFields(); refreshPlug(); }));
 // Jeton : avec le verrou dans l'APK, il part dans le coffre (empreinte), jamais
 // dans les réglages (donc ni dans localStorage ni dans la sauvegarde).

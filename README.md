@@ -90,7 +90,7 @@ réglages habituels reviennent à la fermeture). Code : `www/lithophane.js`.
   orientation des faces vérifiée par le volume signé.
 
 ## OctoPrint
-Adresse par défaut `http://192.168.1.91:5000`. Clé API : bouton **Demander
+Adresse à saisir dans ⚙️ Réglages (`http://IP-du-serveur:5000`). Clé API : bouton **Demander
 une clé** (plugin Application Keys, à accepter dans l'interface OctoPrint) ou
 collée à la main. Envoi `POST /api/files/local` (multipart, `print=true` pour
 lancer). En APK, fetch passe par CapacitorHttp : HTTP en clair autorisé

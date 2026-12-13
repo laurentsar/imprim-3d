@@ -117,6 +117,7 @@
   <!-- ============================ IMPRIMANTE ============================ -->
   <section id="tab-printer" class="tab-panel">
     <div id="prAway" class="note" hidden>🌍 Imprimante injoignable. Hors de la maison : active le VPN <b>WireGuard</b> du téléphone, puis 🔄. Aucun port n'est ouvert sur Internet.</div>
+    <div id="prRemote" class="note small" hidden>🌍 Hors de la maison : accès via Home Assistant (Nabu Casa)</div>
     <div id="prNotConf" class="note" hidden>OctoPrint n'est pas configuré : ⚙️ Réglages → OctoPrint.</div>
     <div class="card plug" id="plugCard" hidden>
       <div class="row between">
@@ -164,7 +165,7 @@
   <section id="tab-settings" class="tab-panel">
     <div class="card">
       <h3>🖨️ OctoPrint</h3>
-      <label class="fld">Adresse<input id="cfgOctoUrl" type="url" placeholder="http://192.168.1.91:5000" /></label>
+      <label class="fld">Adresse<input id="cfgOctoUrl" type="url" placeholder="http://IP-du-serveur-OctoPrint:5000" /></label>
       <label class="fld">Clé API<input id="cfgOctoKey" type="password" autocomplete="off" placeholder="colle une clé, ou demande-la ↓" /></label>
       <div class="btns">
         <button id="cfgAskKey" class="primary">🔑 Demander une clé</button>
@@ -176,7 +177,7 @@
         <option value="url">Adresse d'image fixe (téléphone OctoPrint…)</option>
       </select></label>
       <label class="fld">Entité caméra Home Assistant<input id="cfgCamEntity" type="text" placeholder="camera.imprimante_3d_locale" /></label>
-      <label class="fld">Adresse d'image fixe<input id="cfgCam" type="url" placeholder="http://192.168.1.91:5001/snapshot" /></label>
+      <label class="fld">Adresse d'image fixe<input id="cfgCam" type="url" placeholder="http://IP-de-la-caméra/snapshot" /></label>
       <p class="small muted">Home Assistant : adresse et jeton de ⚙️ Prise ; l'empreinte est redemandée au plus toutes les 10 min pendant qu'on regarde.</p>
     </div>
     <div class="card">
@@ -192,13 +193,15 @@
         <div class="btns"><button id="cfgPlugPick" type="button">🔍 Choisir dans Home Assistant</button></div>
         <label class="fld" id="cfgPlugPickWrap" hidden>Prises trouvées<select id="cfgPlugPickSel"></select></label>
         <label class="fld">Adresse Home Assistant<input id="cfgHaUrl" type="url" placeholder="celle de la sauvegarde, ou http://homeassistant.local:8123" /></label>
+        <label class="fld">Adresse hors de la maison (Nabu Casa)<input id="cfgHaExtUrl" type="url" placeholder="https://xxxx.ui.nabu.casa — vide = maison seulement" /></label>
+        <p class="small muted">🌍 Hors du Wi-Fi de la maison, l'appli passe par cette adresse : imprimante via le relais Home Assistant (octo_relay), caméra et prise. Toujours derrière ton empreinte.</p>
         <label class="fld">Jeton longue durée<input id="cfgHaToken" type="password" autocomplete="off" placeholder="celui de la sauvegarde, sinon : Profil → Sécurité → Jetons" /></label>
         <label class="fld">Script d'extinction sécurisée<input id="cfgPlugOffScript" type="text" autocomplete="off" placeholder="vide = coupure directe" /></label>
         <label class="chk"><input type="checkbox" id="cfgHaBio" checked /> 🔒 Empreinte digitale pour accéder à Home Assistant</label>
         <p class="small muted">Avec le verrou, l'appli demande ton empreinte pour déverrouiller la prise et à chaque allumage / extinction. Dans l'APK, le jeton est rangé dans le coffre chiffré du téléphone. Le script HA refuse de couper pendant une impression et attend que la buse refroidisse.</p>
       </div>
       <div id="cfgPlugTasmota" hidden>
-        <label class="fld">Adresse de la prise<input id="cfgPlugUrl" type="url" placeholder="http://192.168.1.50" /></label>
+        <label class="fld">Adresse de la prise<input id="cfgPlugUrl" type="url" placeholder="http://IP-de-la-prise" /></label>
       </div>
       <div class="btns"><button id="cfgPlugTest">✅ Tester</button></div>
       <p id="cfgPlugMsg" class="small muted">Un bouton ⏻ apparaît dans 🖨️ Imprimante. Après l'allumage, OctoPrint se connecte tout seul à l'imprimante.</p>
@@ -430,7 +433,7 @@
   <script src="vendor/jszip.min.js"></script>
   <script>
     window.UPDATE_REPO = 'laurentsar/imprim-3d';
-    window.APP_VERSION = '1.46';
+    window.APP_VERSION = '1.47';
   </script>
   <script type="module" src="app.js"></script>
   <script src="update-check.js"></script>
