@@ -2209,6 +2209,7 @@ async function updateLive(op, job) {
   }
   $('liveInfo').hidden = false;
   if (!LIVE.data) {
+    if (LIVE.err && Date.now() - (LIVE.errAt || 0) > 60000) LIVE.err = '';   // nouvel essai après 1 min
     if (LIVE.loading || LIVE.err) { if (LIVE.err) $('liveInfo').textContent = '⚠️ Vue 3D indisponible : ' + LIVE.err; return; }
     LIVE.loading = true;
     $('liveInfo').textContent = '⏳ Chargement du G-code pour la vue 3D…';
@@ -2219,7 +2220,7 @@ async function updateLive(op, job) {
       if (LIVE.path !== f.path) return;
       if (!d.layerEnd.length) throw new Error('aucune couche lisible');
       LIVE.data = d;
-    } catch (e) { LIVE.err = e.message; $('liveInfo').textContent = '⚠️ Vue 3D indisponible : ' + e.message; return; }
+    } catch (e) { LIVE.err = e.message; LIVE.errAt = Date.now(); $('liveInfo').textContent = '⚠️ Vue 3D indisponible : ' + e.message; return; }
     finally { LIVE.loading = false; }
   }
   const d = LIVE.data;
@@ -2229,7 +2230,7 @@ async function updateLive(op, job) {
       const { Viewer } = await import('./viewer.js');
       LIVE.viewer = new Viewer($('liveViewer'), cfg.bed);
       LIVE.viewer.showLive(d);
-    } catch (e) { $('liveWrap').hidden = true; LIVE.err = 'WebGL'; return; }
+    } catch (e) { $('liveWrap').hidden = true; LIVE.err = 'affichage 3D impossible (' + (e && e.message || e) + ')'; $('liveInfo').textContent = '⚠️ ' + LIVE.err; return; }
   }
   const pos = job?.progress?.filepos || 0;
   const nv = gcodePrev.vertsAt(d, pos);
@@ -2266,7 +2267,8 @@ async function refreshPrinter(force) {
       $('prBar').style.width = pct.toFixed(1) + '%';
       $('prPct').textContent = pct.toFixed(1) + ' %';
       $('prLeft').textContent = job?.progress?.printTimeLeft ? 'reste ' + fmtDur(job.progress.printTimeLeft) : '';
-      updateLive(op, job).catch(() => {});
+      // erreurs affichées (avant : avalées, la vue n'apparaissait simplement pas)
+      updateLive(op, job).catch(e => { $('liveInfo').hidden = false; $('liveInfo').textContent = '⚠️ Vue 3D : ' + (e && e.message || e); });
     } else if (LIVE.path) stopLive();
     $('prConnect').hidden = !!printer;
     $('prPause').textContent = flags.paused ? '▶️ Reprendre' : '⏸️ Pause';
@@ -2299,7 +2301,10 @@ let camBusy = false, camFails = 0;
 // valable 5 min de plus). Le jeton HA, lui, vient du verrou empreinte : il ne sert
 // qu'à relire cet attribut, au plus toutes les 4 min ; sans lui (verrouillé),
 // l'image continue tant que le jeton caméra vaut, puis 👆 redemande l'empreinte.
-const CAM_ENTITY = 'camera.imprimante_3d_locale';
+// Caméra tournée d'un quart de tour par Home Assistant (ffmpeg, 2026-12-13) ;
+// l'ancienne entité (image couchée) est remplacée d'office.
+const CAM_ENTITY = 'camera.imprimante_3d_tournee';
+if (cfg.camEntity === 'camera.imprimante_3d_locale') { cfg.camEntity = CAM_ENTITY; saveCfg(); }
 const camSrc = () => cfg.camSrc || (haUrl(cfg) ? 'ha' : 'url');
 let haCam = { url: '', at: 0 }, haCamBusy = false;
 async function haCamRefresh() {

@@ -321,9 +321,4 @@ button.ghost { background: transparent; }
 #libList .item.sel .libchk { background: var(--acc2, #3b82f6); }
 #libMultiBtn.on { background: var(--acc2, #3b82f6); color: #fff; }
 .live-wrap { margin-top: 10px; }
-/* caméra du caisson montée de côté : quart de tour à droite (2026-12-13) */
-.cam-rot { position: relative; overflow: hidden; aspect-ratio: 9 / 16; border-radius: 10px; background: #000; }
-.cam-rot #camImg { position: absolute; top: 50%; left: 50%; width: calc(100% * 16 / 9); min-height: 0; border-radius: 0;
-  transform: translate(-50%, -50%) rotate(90deg); }
-#camCard:fullscreen .cam-rot { height: 92vh; width: auto; margin: 0 auto; }
-#camCard:fullscreen .cam-rot #camImg { width: calc(92vh); max-height: none; }
+/* caméra : image déjà tournée par Home Assistant (camera.imprimante_3d_tournee) */

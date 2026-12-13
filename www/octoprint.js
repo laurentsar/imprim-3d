@@ -75,7 +75,17 @@ export class OctoPrint {
         new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('délai')), ms); }),
       ]);
       if (!r.ok) throw new Error('HTTP ' + r.status);
-      return await r.text();
+      let t = await r.text();
+      // Dans l'APK, CapacitorHttp renvoie un fichier « binaire »
+      // (application/octet-stream) en base64 : on le décode.
+      const head = t.slice(0, 400);
+      if (!/[;\n]/.test(head) && /^[A-Za-z0-9+/=\s]+$/.test(head)) {
+        const bin = atob(t.replace(/\s+/g, ''));
+        const u = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+        t = new TextDecoder().decode(u);
+      }
+      return t;
     } finally { clearTimeout(timer); }
   }
   files(recursive = false) { return this.req('/api/files/local?recursive=' + recursive); }
