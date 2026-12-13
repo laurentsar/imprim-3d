@@ -2345,10 +2345,25 @@ function camHaLink() {
   const base = haExt() || haUrl(cfg);
   return base ? base + HA_DASH : '';
 }
+// D'abord l'appli Home Assistant (Companion, déjà connectée : pas de mot de passe
+// à retaper, donc pas de risque de bannissement après 5 erreurs) par son lien
+// homeassistant://navigate/… ; si rien ne s'ouvre (appli absente), le navigateur.
 $('camHaBtn').addEventListener('click', () => {
   const u = camHaLink();
-  if (!u) return toast('Règle l\'adresse de Home Assistant dans ⚙️ Réglages › Prise', 5000);
-  openExternal(u);
+  if (!Cap?.isNativePlatform?.()) {
+    if (!u) return toast('Règle l\'adresse de Home Assistant dans ⚙️ Réglages › Prise', 5000);
+    return openExternal(u);
+  }
+  let left = false;
+  const gone = () => { if (document.hidden) left = true; };
+  document.addEventListener('visibilitychange', gone);
+  setTimeout(() => {
+    document.removeEventListener('visibilitychange', gone);
+    if (left || document.hidden) return;                   // l'appli HA s'est ouverte
+    if (u) openExternal(u);
+    else toast('Appli Home Assistant introuvable : règle l\'adresse de HA dans ⚙️ Réglages › Prise', 5000);
+  }, 1500);
+  window.location.href = 'homeassistant://navigate' + HA_DASH;
 });
 function setChip(cls, txt) {
   const c = $('printerChip');
