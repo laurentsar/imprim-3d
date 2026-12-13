@@ -2196,8 +2196,8 @@ let lastPr = { active: false, tool: 0 };
 // se construit à l'écran comme sur le plateau (rafraîchi toutes les 6 s).
 const LIVE = { path: null, data: null, viewer: null, loading: false, err: '' };
 function stopLive() {
-  if (LIVE.viewer) { LIVE.viewer.dispose(); LIVE.viewer = null; }
-  LIVE.path = null; LIVE.data = null; LIVE.err = '';
+  if (LIVE.viewer) { try { LIVE.viewer.dispose(); } catch (e) { /* déjà libérée */ } LIVE.viewer = null; }
+  LIVE.path = null; LIVE.data = null; LIVE.err = ''; LIVE.viewErr = ''; LIVE.creating = false;
   $('liveWrap').hidden = true; $('liveInfo').hidden = true;
 }
 async function updateLive(op, job) {
@@ -2224,14 +2224,24 @@ async function updateLive(op, job) {
     finally { LIVE.loading = false; }
   }
   const d = LIVE.data;
-  if (!LIVE.viewer && curTab === 'printer') {
+  // Vue 3D créée une seule fois (verrou : deux rafraîchissements de 6 s pouvaient
+  // la créer en double) ; une erreur est affichée au lieu de disparaître en silence.
+  if (!LIVE.viewer && !LIVE.creating && !LIVE.viewErr && curTab === 'printer') {
+    LIVE.creating = true;
     $('liveWrap').hidden = false;
     try {
       const { Viewer } = await import('./viewer.js');
-      LIVE.viewer = new Viewer($('liveViewer'), cfg.bed);
-      LIVE.viewer.showLive(d);
-    } catch (e) { $('liveWrap').hidden = true; LIVE.err = 'affichage 3D impossible (' + (e && e.message || e) + ')'; $('liveInfo').textContent = '⚠️ ' + LIVE.err; return; }
+      if (LIVE.data !== d) return;
+      $('liveViewer').innerHTML = '';
+      const v = new Viewer($('liveViewer'), cfg.bed);
+      v.showLive(d);
+      LIVE.viewer = v;
+    } catch (e) {
+      LIVE.viewErr = (e && e.message) || String(e);
+    } finally { LIVE.creating = false; }
   }
+  $('liveWrap').hidden = !LIVE.viewer;
+  if (LIVE.viewErr) { $('liveInfo').textContent = '⚠️ Affichage 3D impossible : ' + LIVE.viewErr; return; }
   const pos = job?.progress?.filepos || 0;
   const nv = gcodePrev.vertsAt(d, pos);
   if (LIVE.viewer) LIVE.viewer.setDrawCount(nv);
