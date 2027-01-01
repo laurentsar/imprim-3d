@@ -42,9 +42,24 @@ async function getJson(url, opts, what) {
   try { r = await fetch(url, { ...opts, signal: opts.signal || (AbortSignal.timeout ? AbortSignal.timeout(12000) : undefined) }); } catch (e) { throw new Error(what + ' injoignable : téléphone sur le Wi-Fi de la maison ?'); }
   if (r.status === 401 || r.status === 403) throw new Error(what + ' : accès refusé (jeton / clé ?)');
   if (r.status === 404) throw new Error(what + ' : introuvable (entité ou plugin absent ?)');
-  if (!r.ok) throw new Error(what + ' : HTTP ' + r.status);
+  if (!r.ok) { const e = new Error(what + ' : HTTP ' + r.status); e.status = r.status; throw e; }
   const t = await r.text();
   try { return t ? JSON.parse(t) : null; } catch (e) { return null; }
+}
+
+// Allumage : 3 essais au plus. Une prise Zigbee manque parfois un ordre
+// (« MAC_NO_ACK ») et Home Assistant répond alors HTTP 5xx. Jeton refusé,
+// entité absente ou réseau coupé : erreur immédiate, réessayer n'y changerait rien.
+// Sans risque de doublon : « turn_on » sur une prise déjà allumée ne fait rien.
+const ON_TRIES = 3, ON_WAIT = 3000;
+export async function retryOn(send, wait = ON_WAIT) {
+  for (let n = 1; ; n++) {
+    try { return await send(); } catch (e) {
+      if (!(e.status >= 500)) throw e;
+      if (n >= ON_TRIES) throw new Error(`la prise ne répond pas après ${ON_TRIES} essais : débranche-la 10 s puis réessaie — ${e.message}`);
+      await new Promise(r => setTimeout(r, wait));
+    }
+  }
 }
 
 // cfg : réglages de l'app ; octo : client OctoPrint (pour PSU Control) ;
@@ -110,7 +125,7 @@ export function makePlug(cfg, octo, getToken = () => null) {
       },
       setSmart: on => call('input_boolean/' + (on ? 'turn_on' : 'turn_off'), { entity_id: 'input_boolean.redmi_charge_intelligente' }),
       async set(on) {
-        if (on) return call(`${dom}/turn_on`, { entity_id: ent });
+        if (on) return retryOn(() => call(`${dom}/turn_on`, { entity_id: ent }));
         if (!script) return call(`${dom}/turn_off`, { entity_id: ent });
         return call('script/turn_on', { entity_id: script, variables: { source: 'appli Imprim 3D' } });
       },

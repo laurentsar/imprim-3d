@@ -1945,39 +1945,28 @@ function gcodeName() {
   const multi = A.others && A.others.length;
   return `${base}${multi ? '_plateau' + plateCount() : A.copies > 1 ? '_x' + A.copies : ''}_${o.material}_${A.meta.layerHeight}mm_${o.infill}pc.gcode`;
 }
-// ---- nivellement du plateau (BLTouch, maillage bilinéaire 5×5) ----
-// Recommandations Marlin (G29 bilinéaire / M420) : maillage enregistré en EEPROM
-// (M500) et rechargé à chaque impression par M420 S1 après G28, avec fondu de la
-// correction sur 10 mm (M420 Z10) ; G29 complet de temps en temps seulement
-// (temps, usure de la sonde), plateau à température. Cura chauffe le plateau
-// (M190) avant le G-code de démarrage, donc le G29 se fait plateau chaud.
-const LEVEL_DEF = { mode: 'auto', days: 7, prints: 10 };
-const levelCfg = () => ({ ...LEVEL_DEF, ...(cfg.level || {}) });
-function levelDue() {
-  const L = levelCfg(), m = cfg.mesh;
-  if (L.mode === 'never') return null;
-  if (L.mode === 'always') return 'à chaque impression';
-  if (!m || !m.at) return 'premier maillage';
-  const days = (Date.now() - m.at) / 864e5;
-  if (days >= L.days) return `dernier maillage il y a ${Math.floor(days)} j`;
-  if ((m.prints || 0) >= L.prints) return `${m.prints} impressions depuis le dernier maillage`;
-  return null;
+// ---- palpage du plateau (BLTouch, maillage bilinéaire 5×5) ----
+// Palpage complet (G29) avant CHAQUE impression, sans réglage pour le couper
+// (demande de Laurent, 2027-01-01), plateau à température (Cura place M190 avant
+// le G-code de démarrage). Un seul palpage : si OctoPrint le fait déjà au
+// lancement (script « beforePrintStarted »), le fichier ne le refait pas. Dans le
+// doute (réglages illisibles), il est mis dans le fichier.
+// M420 S1 Z10 : maillage actif, correction fondue sur 10 mm. Pas de M500 à chaque
+// fois (usure de l'EEPROM) : le maillage du jour reste en mémoire vive.
+const FADE = 'M420 S1 Z10 ; maillage actif, correction fondue sur 10 mm';
+const hasG29 = s => /^\s*G29\b/m.test(String(s || ''));
+async function octoProbes(op) {
+  try { const s = await op.settings(); return hasG29(s && s.scripts && s.scripts.gcode && s.scripts.gcode.beforePrintStarted); } catch (e) { return false; }
 }
-const FADE = 'M420 S1 Z10 ; maillage enregistré, correction fondue sur 10 mm';
-function withLeveling(g, why) {
-  const block = why
-    ? `G29 ; nivellement complet du plateau (Imprim 3D : ${why})\nM500 ; mémorise le maillage\n${FADE}`
-    : FADE;
+function withLeveling(g, probed) {
+  const block = probed || hasG29(g) ? FADE : `G29 ; palpage BLTouch du plateau (Imprim 3D : à chaque impression)\n${FADE}`;
   if (/^M420 S1\b.*$/m.test(g)) return g.replace(/^M420 S1\b.*$/m, block);
   return g.replace(/^G28\b.*$/m, m => m + '\n' + block);
 }
-function levelInfo() {
-  const m = cfg.mesh, L = levelCfg();
-  const last = m && m.at ? `dernier maillage : ${new Date(m.at).toLocaleDateString('fr-FR')} · ${m.prints || 0} impression${(m.prints || 0) > 1 ? 's' : ''} depuis` : 'aucun maillage fait par l\'appli';
-  const rule = L.mode === 'never' ? 'jamais (maillage enregistré seulement)' : L.mode === 'always' ? 'avant chaque impression' : `tous les ${L.days} j ou ${L.prints} impressions`;
-  return `🧭 Nivellement complet : ${rule} — ${last}`;
+function showLevelInfo() {
+  const m = cfg.mesh;
+  $('levelInfo').textContent = '🧭 Palpage BLTouch du plateau avant chaque impression' + (m && m.at ? ` — dernier : ${new Date(m.at).toLocaleDateString('fr-FR')}` : '');
 }
-function showLevelInfo() { const t = levelInfo(); if ($('levelInfo')) $('levelInfo').textContent = t; if ($('cfgLevelInfo')) $('cfgLevelInfo').textContent = t; }
 
 // ▶️ Imprimer = tout le processus : prise allumée si besoin, attente du
 // démarrage, connexion d'OctoPrint à l'imprimante (Octo4a rate parfois
@@ -2151,10 +2140,9 @@ async function send(print, msg = $('rMsg')) {
   if (printBusy && Date.now() - printBusy < 300000) { toast('⏳ Envoi déjà en cours… (voir le message sous les boutons)'); return; }
   const op = octo();
   if (!op.ok) { toast(op.remote ? '🔒 Déverrouille d\'abord avec ton empreinte (🔓 de la prise)' : 'Règle OctoPrint dans ⚙️ Réglages'); return; }
-  const why = levelDue();
   if (print && !confirm(`Lancer l'impression de « ${A.name} » (${fmtDur(A.meta.time)}) ?\nPlateau propre et filament ${A.meta.opts.material} chargé ?`
     + '\n\nL\'appli allume l\'imprimante si besoin, la connecte à OctoPrint, envoie le fichier et lance l\'impression.'
-    + (why ? `\n\n🧭 Nivellement complet du plateau avant l'impression (${why}) : environ 2 min de plus.` : ''))) return;
+    + '\n\n🧭 Palpage du plateau (BLTouch) avant l\'impression : environ 2 min.')) return;
   printBusy = Date.now();
   // Boutons laissés actifs : un appui pendant un lancement affiche « ⏳ Lancement
   // déjà en cours » (un bouton grisé ne disait rien, vu 13/12/2026).
@@ -2180,11 +2168,9 @@ async function send(print, msg = $('rMsg')) {
     }
     msg.textContent = '⏳ Envoi du fichier à OctoPrint…';
     const name = gcodeName();
-    try { await op.upload(name, withLeveling(A.gcode, why), print); }
+    try { await op.upload(name, withLeveling(A.gcode, await octoProbes(op)), print); }
     catch (e) { throw prepErr ? new Error(prepErr) : e; }   // diagnostic détaillé (OctoPrint muet…)
-    // Compteur : seulement pour une impression lancée (un fichier juste envoyé
-    // garde le G29 s'il était dû, sans remettre le compteur à zéro).
-    if (print) { cfg.mesh = why ? { at: Date.now(), prints: 1 } : { ...(cfg.mesh || {}), prints: ((cfg.mesh && cfg.mesh.prints) || 0) + 1 }; saveCfg(); showLevelInfo(); }
+    if (print) { cfg.mesh = { at: Date.now() }; saveCfg(); showLevelInfo(); }
     msg.textContent = print ? `▶️ Impression lancée : ${name} — chauffe puis impression (suivi dans 🖨️ Imprimante)` : (prepErr ? `📤 Envoyé : ${name} — ⚠️ imprimante non préparée : ${prepErr}` : `📤 Envoyé : ${name} — imprimante allumée et connectée à OctoPrint`);
     toast(print ? '▶️ Impression lancée' : '📤 Envoyé à OctoPrint');
     if (print) setTimeout(() => refreshPrinter(true), 3000);
@@ -2399,7 +2385,7 @@ $('opFiles').addEventListener('click', async e => {
   const path = b.closest('.item').dataset.path;
   try {
     if (b.dataset.act === 'print') {
-      if (!confirm('Imprimer « ' + path + ' » ?')) return;
+      if (!confirm('Imprimer « ' + path + ' » ?\nPlateau vide et propre : la sonde va le palper.')) return;
       await octo().printFile(path);
       toast('▶️ Impression lancée');
     } else {
@@ -2435,7 +2421,7 @@ $('prLevel').addEventListener('click', async () => {
   if (!confirm('Niveler le plateau maintenant ?\nChauffe du plateau à 60 °C, test de la sonde (M48), maillage 5×5 (G29) puis mémorisation. Environ 4 min ; plateau propre et rien dessus.')) return;
   try {
     await op.command(['M190 S60', 'G28', 'M48 P10 X110 Y110 V2', 'G28', 'G29', 'M500', FADE.split(' ;')[0], 'G1 Z10 F600', 'M140 S0', 'M117 Nivellement OK']);
-    cfg.mesh = { at: Date.now(), prints: 0 }; saveCfg(); showLevelInfo();
+    cfg.mesh = { at: Date.now() }; saveCfg(); showLevelInfo();
     toast('🧭 Nivellement lancé (suivi dans le terminal OctoPrint)', 5000);
   } catch (e) { toast('⚠️ ' + e.message, 5000); }
 });
@@ -2581,7 +2567,6 @@ function startPolling() {
 function loadCfgForm() {
   $('cfgOctoUrl').value = cfg.octoUrl; $('cfgOctoKey').value = cfg.octoKey;
   $('cfgTvToken').value = cfg.tvToken; $('cfgBed').value = cfg.bed; $('cfgExtruder').value = cfg.extruder;
-  { const L = levelCfg(); $('cfgLevelMode').value = L.mode; $('cfgLevelDays').value = L.days; $('cfgLevelPrints').value = L.prints; $('cfgLevelAuto').hidden = L.mode !== 'auto'; }
   showLevelInfo();
   $('cfgPlugType').value = cfg.plugType || ''; $('cfgPlugEntity').value = cfg.plugEntity || '';
   $('cfgHaUrl').value = cfg.haUrl || ''; $('cfgHaExtUrl').value = cfg.haExtUrl || ''; $('cfgHaToken').value = cfg.haToken || ''; $('cfgPlugUrl').value = cfg.plugUrl || '';
@@ -2704,15 +2689,6 @@ $('cfgPlugTest').addEventListener('click', async () => {
     cfg[k] = $(id).value.trim(); saveCfg();
     if (k.startsWith('octo')) refreshPrinter(true);
   }));
-[['cfgLevelMode', 'mode'], ['cfgLevelDays', 'days'], ['cfgLevelPrints', 'prints']].forEach(([id, k]) => $(id).addEventListener('change', () => {
-  const v = $(id).value;
-  cfg.level = { ...levelCfg(), [k]: k === 'mode' ? v : Math.max(1, Math.min(365, Math.round(+v) || LEVEL_DEF[k])) };
-  saveCfg(); loadCfgForm();
-}));
-$('cfgLevelReset').addEventListener('click', () => {
-  if (!confirm('Refaire un maillage complet à la prochaine impression ? (à faire après avoir touché aux molettes du plateau ou à l\'offset Z)')) return;
-  cfg.mesh = null; saveCfg(); showLevelInfo();
-});
 $('cfgExtruder').addEventListener('change', () => { cfg.extruder = $('cfgExtruder').value; saveCfg(); A.gcode = null; $('aResult').hidden = true; });
 $('cfgBed').addEventListener('change', () => { cfg.bed = Math.max(150, Math.min(300, +$('cfgBed').value || 220)); saveCfg(); });
 $('cfgTest').addEventListener('click', async () => {

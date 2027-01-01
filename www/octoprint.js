@@ -63,6 +63,7 @@ export class OctoPrint {
   }
 
   version() { return this.req('/api/version'); }
+  settings() { return this.req('/api/settings'); }
   async state() {
     const [printer, job, conn] = await Promise.all([
       this.req('/api/printer').catch(e => (e.status === 409 ? null : Promise.reject(e))),

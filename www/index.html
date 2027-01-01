@@ -217,18 +217,7 @@
     </div>
     <div class="card">
       <h3>🧭 Nivellement du plateau</h3>
-      <p class="small muted">Sonde BLTouch, maillage 5×5. À chaque impression, le maillage enregistré est rechargé (M420 S1, correction fondue sur 10 mm). Un maillage complet (G29 + M500, plateau chaud) est refait automatiquement :</p>
-      <label class="fld">Maillage complet<select id="cfgLevelMode">
-        <option value="auto">Régulièrement (recommandé)</option>
-        <option value="always">Avant chaque impression (+2 min)</option>
-        <option value="never">Jamais (maillage enregistré seulement)</option>
-      </select></label>
-      <div id="cfgLevelAuto" class="dims">
-        <label>Tous les<input id="cfgLevelDays" type="number" min="1" max="365" step="1" /></label><span class="dims-u">jours</span>
-        <label>ou<input id="cfgLevelPrints" type="number" min="1" max="365" step="1" /></label><span class="dims-u">impressions</span>
-      </div>
-      <div class="btns"><button id="cfgLevelReset">🔄 Refaire au prochain lancement</button></div>
-      <p id="cfgLevelInfo" class="small muted"></p>
+      <p class="small muted">Le BLTouch palpe tout le plateau chaud avant chaque impression (maillage 5×5, environ 2 min). Ce n'est pas désactivable. Le plateau doit être vide et propre.</p>
       <p class="small muted">⚠️ Le maillage ne remplace pas le réglage de l'offset Z (assistant d'offset Z de l'imprimante, puis M500) : à faire une fois, et après tout changement de buse ou de sonde.</p>
     </div>
     <div class="card" id="backup-panel"></div>
@@ -426,7 +415,7 @@
   <script src="vendor/jszip.min.js"></script>
   <script>
     window.UPDATE_REPO = 'laurentsar/imprim-3d';
-    window.APP_VERSION = '1.49';
+    window.APP_VERSION = '1.50';
   </script>
   <script type="module" src="app.js"></script>
   <script src="update-check.js"></script>
